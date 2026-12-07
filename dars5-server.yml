@@ -1,0 +1,59 @@
+name: درس ۵ — سرور لینوکسی (Tailscale + SSH)
+
+# Manual run only. Pushes do NOT trigger it.
+#
+# ⚠️ مهم — قانون ساسپند نشدن:
+# این ورک‌فلو یک سرور زنده است. دفعه قبل چون ران خیلی طولانی شد، اکانت
+# گیت‌هاب ساسپند شد. پس:
+#   1. همین که کار تمام شد، از تب Actions ران را دستی Cancel کنید.
+#   2. به‌هرحال تایم‌اوت خودکار ۱۲۰ دقیقه است؛ بیشتر از آن زنده نمی‌ماند.
+#   3. ران را فقط وقتی لازم است استارت کنید و بیکار رهایش نکنید.
+on:
+  workflow_dispatch:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Join Tailscale
+        uses: tailscale/github-action@v2
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+
+      - name: Set up SSH (port 2222)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server ffmpeg
+          sudo mkdir -p /home/runner/.ssh
+          echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBtTLxNFRD9jXy/jx7ZV5i6c8fGfLC1QJa9fdINLmztZ hatch' | sudo tee /home/runner/.ssh/authorized_keys > /dev/null
+          sudo chmod 700 /home/runner/.ssh
+          sudo chmod 600 /home/runner/.ssh/authorized_keys
+          sudo chown -R runner:runner /home/runner/.ssh
+          echo 'Port 2222' | sudo tee -a /etc/ssh/sshd_config > /dev/null
+          sudo service ssh restart || sudo service ssh start
+          sudo service ssh status || true
+
+      - name: Install tools (Telethon + YouTube API)
+        run: |
+          python3 -m pip install -q -r requirements.txt
+          python3 -c "import telethon; print('telethon', telethon.__version__)"
+          ffmpeg -version | head -1
+
+      - name: Show connection info
+        run: |
+          echo "================= SERVER READY ================="
+          echo "Tailscale IPv4: $(tailscale ip -4)"
+          echo "Tailscale hostname: $(hostname)"
+          echo "SSH: ssh -p 2222 runner@$(tailscale ip -4)"
+          echo "-------------------------------------------------"
+          echo "Cancel this run from the Actions tab as soon as the work is done."
+          tailscale status || true
+
+      - name: Hold alive (CANCEL MANUALLY WHEN DONE)
+        run: |
+          echo "Holding the server for up to 110 minutes. Cancel the run when the work is done — do NOT let it run long."
+          sleep 6600
+          echo "Time limit reached — job will now end (timeout-minutes: 120)."

@@ -36,9 +36,9 @@ done
 if [ $fail = 0 ]; then
   setpriv --no-new-privs /usr/local/bin/helo-audio.sh >/tmp/audio-test.log 2>&1 & AUDIO=$!
   for i in $(seq 1 20); do pactl info >/dev/null 2>&1 && break; sleep 0.5; done
-  timeout 3 parec --device=helo.monitor --file-format=wav /tmp/smoke.wav || true
-  sz=$(stat -c%s /tmp/smoke.wav 2>/dev/null || echo 0)
-  echo "parec wav bytes: $sz"
+  timeout 3 parec --device=helo.monitor --raw --format=s16le --rate=48000 --channels=2 /tmp/smoke.raw || true
+  sz=$(stat -c%s /tmp/smoke.raw 2>/dev/null || echo 0)
+  echo "parec raw bytes: $sz"
   [ "$sz" -gt 1000 ] || { echo "parec too small"; fail=15; }
   kill $AUDIO 2>/dev/null
 fi

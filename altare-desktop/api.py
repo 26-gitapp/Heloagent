@@ -214,11 +214,12 @@ def handle(method, path, query, body):
                 "monitor_source": "helo.monitor"}
     if path == "/v1/audio/record":
         seconds = max(1, min(int(body.get("seconds", 10)), 120))
-        raw = f"/tmp/helo-audio-{uuid.uuid4().hex}.wav"
+        raw = f"/tmp/helo-audio-{uuid.uuid4().hex}.raw"
         mp3 = raw[:-4] + ".mp3"
         try:
-            proc = subprocess.Popen(["parec", "--device=helo.monitor",
-                                     "--file-format=wav", raw],
+            proc = subprocess.Popen(["parec", "--device=helo.monitor", "--raw",
+                                     "--format=s16le", "--rate=48000",
+                                     "--channels=2", raw],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     env={**os.environ, "DISPLAY": ":99"})
             try:
@@ -231,10 +232,11 @@ def handle(method, path, query, body):
                     proc.kill()
             if not Path(raw).exists() or Path(raw).stat().st_size < 1000:
                 raise ApiError(500, "audio capture failed (PipeWire/null sink not running?)")
-            rc, _, err = run(["ffmpeg", "-y", "-v", "error", "-i", raw,
+            rc, _, err = run(["ffmpeg", "-y", "-v", "error", "-f", "s16le",
+                              "-ar", "48000", "-ac", "2", "-i", raw,
                               "-codec:a", "libmp3lame", "-q:a", "4", mp3], timeout=60)
             out = mp3 if rc == 0 and Path(mp3).exists() else raw
-            fmt = "mp3" if out == mp3 else "wav"
+            fmt = "mp3" if out == mp3 else "raw-s16le-48k-stereo"
             return {"format": fmt, "seconds": seconds,
                     "audio_base64": base64.b64encode(Path(out).read_bytes()).decode()}
         finally:

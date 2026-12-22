@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Helo audio: PipeWire user-mode + wireplumber (session manager gives
-# the null sink a clock driver; without it parec gets no samples).
+# Helo audio: PipeWire user-mode, no wireplumber (dies on Altare dbus;
+# silent paplay loop below drives the null sink clock).
 # D-Bus addresses point at a dead socket so probing fails fast on
 # Altare instead of hanging on NoReply. No root.
 # pipewire + pipewire-pulse; null sink "helo" default output, API records
@@ -56,7 +56,6 @@ trap cleanup EXIT INT TERM
 
 pipewire >>/tmp/pipewire.log 2>&1 & PIDS+=($!)
 for i in $(seq 1 20); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep 0.5; done
-wireplumber >>/tmp/wireplumber.log 2>&1 & PIDS+=($!)
 pipewire-pulse >>/tmp/pipewire-pulse.log 2>&1 & PIDS+=($!)
 
 ok=0

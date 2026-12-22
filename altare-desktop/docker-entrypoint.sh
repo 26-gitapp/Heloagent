@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Helo Desktop entrypoint: Xvfb + Openbox + x11vnc + noVNC.
+# Helo Desktop entrypoint: Xvfb + Openbox + pcmanfm desktop icons + x11vnc + noVNC.
 # Requires DESKTOP_PASSWORD in the environment. No default password.
 set -uo pipefail
 
@@ -13,44 +13,120 @@ PORT="${PORT:-6080}"
 export TZ="${TZ:-America/Los_Angeles}"
 export HOME="${HOME:-/home/desktop}"
 export DISPLAY=":99"
-mkdir -p "$HOME/Desktop" "$HOME/.config/openbox" /tmp/xdg-runtime
+mkdir -p "$HOME/Desktop" "$HOME/.config/openbox" "$HOME/.config/pcmanfm/default" \
+  "$HOME/.config/libfm" "$HOME/.local/bin" "$HOME/.local/share" /tmp/xdg-runtime
 chmod 700 /tmp/xdg-runtime 2>/dev/null || true
 export XDG_RUNTIME_DIR=/tmp/xdg-runtime
 
-# Browser launchers with container-safe flags.
-mkdir -p "$HOME/.local/bin"
+# --- Launchers -------------------------------------------------------------
+# Chrome: persistent profile in the data folder; clear stale singleton locks
+# so it always relaunches after being closed.
 cat > "$HOME/.local/bin/google-chrome" <<'EOF'
 #!/bin/sh
+PROFILE="$HOME/.config/google-chrome"
+mkdir -p "$PROFILE"
+if ! pgrep -f "google-chrome.*--user-data-dir=$PROFILE" >/dev/null 2>&1; then
+  rm -f "$PROFILE/SingletonLock" "$PROFILE/SingletonSocket" "$PROFILE/SingletonCookie"
+fi
 exec /usr/bin/google-chrome --no-sandbox --disable-dev-shm-usage \
-  --disable-gpu --no-first-run --disable-dev-shm-usage "$@"
+  --disable-gpu --no-first-run --user-data-dir="$PROFILE" "$@"
 EOF
-chmod +x "$HOME/.local/bin/google-chrome"
+
+# v2rayN: run from a writable copy in the persistent home so configs
+# (guiConfigs) survive redeploys; refresh the copy when the image version changes.
+cat > "$HOME/.local/bin/v2rayn" <<'EOF'
+#!/bin/sh
+APP="$HOME/.local/share/v2rayN-app"
+STAMP="$APP/.image-version"
+WANT="${V2RAYN_VERSION:-unknown}"
+if [ ! -x "$APP/v2rayN" ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$WANT" ]; then
+  echo "[v2rayN] preparing $WANT in $APP (first run copies ~300MB)..."
+  if [ -d "$APP/guiConfigs" ]; then
+    mv "$APP/guiConfigs" /tmp/v2rayn-guiConfigs-backup
+  fi
+  rm -rf "$APP"
+  mkdir -p "$APP"
+  cp -a /opt/v2rayN/. "$APP/"
+  if [ -d /tmp/v2rayn-guiConfigs-backup ]; then
+    rm -rf "$APP/guiConfigs"
+    mv /tmp/v2rayn-guiConfigs-backup "$APP/guiConfigs"
+  fi
+  echo "$WANT" > "$STAMP"
+fi
+cd "$APP" || exit 1
+exec "$APP/v2rayN" "$@"
+EOF
+chmod +x "$HOME/.local/bin/google-chrome" "$HOME/.local/bin/v2rayn"
 export PATH="$HOME/.local/bin:$PATH"
 
-# Openbox right-click menu + desktop entries.
+# --- Desktop icons (.desktop files shown by pcmanfm --desktop) --------------
+make_icon() { # file name exec icon categories
+  cat > "$HOME/Desktop/$1.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$2
+Exec=$3
+Icon=$4
+Terminal=false
+Categories=$5
+EOF
+  chmod +x "$HOME/Desktop/$1.desktop"
+}
+make_icon google-chrome "Google Chrome" "$HOME/.local/bin/google-chrome" \
+  "google-chrome" "Network;WebBrowser;"
+make_icon v2rayn "v2rayN" "$HOME/.local/bin/v2rayn" \
+  "/opt/v2rayN/v2rayN.png" "Network;"
+make_icon pcmanfm "Files" "pcmanfm $HOME" \
+  "system-file-manager" "System;FileManager;"
+make_icon xterm "Terminal" "xterm" \
+  "utilities-terminal" "System;TerminalEmulator;"
+
+# pcmanfm desktop: double-click to open, dark background, icons visible.
+cat > "$HOME/.config/libfm/libfm.conf" <<'EOF'
+[config]
+single_click=0
+EOF
+cat > "$HOME/.config/pcmanfm/default/desktop-items-0.conf" <<'EOF'
+[*]
+wallpaper_mode=color
+wallpaper_common=1
+desktop_bg=#1e3a5f
+desktop_fg=#ffffff
+desktop_shadow=#000000
+show_wm_menu=1
+sort=mtime;ascending;
+show_documents=0
+show_trash=0
+show_mounts=0
+EOF
+cat > "$HOME/.config/pcmanfm/default/pcmanfm.conf" <<'EOF'
+[config]
+bm_open_method=0
+[volume]
+mount_on_startup=0
+mount_removable=0
+autorun=0
+[ui]
+always_show_tabs=0
+max_tab_chars=32
+win_width=900
+win_height=600
+EOF
+
+# --- Openbox right-click menu ----------------------------------------------
 cat > "$HOME/.config/openbox/menu.xml" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
   <menu id="root-menu" label="Desktop">
     <item label="Google Chrome"><action name="Execute"><command>$HOME/.local/bin/google-chrome</command></action></item>
+    <item label="v2rayN"><action name="Execute"><command>$HOME/.local/bin/v2rayn</command></action></item>
+    <item label="Files"><action name="Execute"><command>pcmanfm $HOME</command></action></item>
     <item label="Terminal"><action name="Execute"><command>xterm</command></action></item>
     <separator/>
     <item label="Reconfigure"><action name="Reconfigure"/></item>
   </menu>
 </openbox_menu>
 EOF
-for app in "google-chrome:Google Chrome"; do
-  bin="${app%%:*}"; name="${app#*:}"
-  cat > "$HOME/Desktop/$bin.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=$name
-Exec=$HOME/.local/bin/$bin
-Terminal=false
-Categories=Network;WebBrowser;
-EOF
-  chmod +x "$HOME/Desktop/$bin.desktop"
-done
 
 PIDS=()
 cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; }
@@ -61,6 +137,7 @@ start_xvfb() {
   PIDS+=($!)
 }
 start_openbox() { openbox & PIDS+=($!); }
+start_desktop_icons() { pcmanfm --desktop >/dev/null 2>&1 & PIDS+=($!); }
 start_x11vnc() {
   x11vnc -storepasswd "$DESKTOP_PASSWORD" /tmp/vncpass >/dev/null 2>&1
   chmod 600 /tmp/vncpass
@@ -76,9 +153,10 @@ if command -v dbus-daemon >/dev/null 2>&1; then
   DBUS_SESSION_BUS_ADDRESS="$(dbus-daemon --session --fork --print-address 2>/dev/null || true)"
   [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && export DBUS_SESSION_BUS_ADDRESS
 fi
-echo "[desktop] Openbox"
+echo "[desktop] Openbox + desktop icons (pcmanfm)"
 start_openbox
 sleep 1
+start_desktop_icons
 echo "[desktop] x11vnc localhost:5900 (password auth)"
 start_x11vnc
 sleep 1
@@ -94,8 +172,9 @@ PIDS+=($WS_PID)
 # Supervision: restart desktop pieces if they die, exit if websockify dies.
 while kill -0 "$WS_PID" 2>/dev/null; do
   sleep 5
-  pgrep -x Xvfb >/dev/null || { echo "[desktop] Xvfb died, restarting"; start_xvfb; sleep 2; start_openbox; start_x11vnc; }
+  pgrep -x Xvfb >/dev/null || { echo "[desktop] Xvfb died, restarting"; start_xvfb; sleep 2; start_openbox; start_desktop_icons; start_x11vnc; }
   pgrep -x openbox >/dev/null || { echo "[desktop] Openbox died, restarting"; start_openbox; }
+  pgrep -x pcmanfm >/dev/null || { echo "[desktop] pcmanfm died, restarting"; start_desktop_icons; }
   pgrep -x x11vnc >/dev/null || { echo "[desktop] x11vnc died, restarting"; start_x11vnc; }
 done
 echo "[desktop] websockify exited" >&2

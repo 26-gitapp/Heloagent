@@ -31,13 +31,31 @@ rm -f "$XDG_RUNTIME_DIR/pulse/native" "$XDG_RUNTIME_DIR/pipewire-0" \
       "$XDG_RUNTIME_DIR/pipewire-0.lock" "$XDG_RUNTIME_DIR/pipewire-0-manager" \
       "$XDG_RUNTIME_DIR/pipewire-0-manager.lock"
 
-# Disable rtkit/dbus probing in pipewire + pipewire-pulse.
+# Disable rtkit/dbus/portal/jack-dbus probing, and the access module's
+# flatpak-sandbox check, in pipewire + pipewire-pulse. These are all
+# optional desktop-session features this headless, single-tenant,
+# no-untrusted-client container doesn't need; "ifexists nofail" makes
+# each a safe no-op if a module isn't present, and — more importantly —
+# stops a module-access flatpak check that errors out in this container
+# (no /.flatpak-info) from silently refusing local clients like pactl,
+# which is the leading suspect for "pactl info" failing even once
+# pipewire itself is up.
 for d in pipewire pipewire-pulse; do
   mkdir -p "$HOME/.config/$d/${d}.conf.d"
   cat > "$HOME/.config/$d/${d}.conf.d/99-helo.conf" <<'EOF'
 context.modules = [
     { name = libpipewire-module-rt
       args = { nice.level = 0 rt.prio = 0 rtkit.enabled = false }
+      flags = [ ifexists nofail ]
+    }
+    { name = libpipewire-module-portal
+      flags = [ ifexists nofail ]
+    }
+    { name = libpipewire-module-jackdbus-detect
+      flags = [ ifexists nofail ]
+    }
+    { name = libpipewire-module-access
+      args = { access.allowed = [ * ] }
       flags = [ ifexists nofail ]
     }
 ]
@@ -61,8 +79,20 @@ trap cleanup EXIT INT TERM
 : > /tmp/pipewire-pulse.log
 
 pipewire >>/tmp/pipewire.log 2>&1 & PIDS+=($!)
-for i in $(seq 1 20); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep 0.5; done
+PW_PID=$!
+for i in $(seq 1 20); do
+  [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break
+  if ! kill -0 "$PW_PID" 2>/dev/null; then
+    wait "$PW_PID" 2>/dev/null
+    echo "[audio] pipewire process exited early (code $?), before creating its socket" >&2
+    break
+  fi
+  sleep 0.5
+done
 pipewire-pulse >>/tmp/pipewire-pulse.log 2>&1 & PIDS+=($!)
+PP_PID=$!
+sleep 1
+kill -0 "$PP_PID" 2>/dev/null || { wait "$PP_PID" 2>/dev/null; echo "[audio] pipewire-pulse process exited early (code $?)" >&2; }
 
 ok=0
 for i in $(seq 1 30); do

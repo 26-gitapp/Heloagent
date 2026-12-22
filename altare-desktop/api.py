@@ -7,6 +7,9 @@ Auth: Authorization: Bearer $API_TOKEN. If API_TOKEN is unset the API is
 disabled (503) and only noVNC is served. X-API-Token: $API_TOKEN is accepted
 as an alternative header (same token, same constant-time check). The token
 is never accepted from a query string/URL. Optional API_TOKEN_EXPIRES (unix ts).
+If a hosting proxy strips both headers, POST /v1/auth/session {"token":
+"..."} once (body only) to get a signed, stateless session cookie that the
+other endpoints also accept — see verify_session_cookie()/make_session_cookie().
 No Tailscale; rides the Altare HTTPS domain. Secrets/typed text/clipboard/
 screenshots are never logged; op log keeps time/type/result/code only.
 Op log entries also expire after 1h (on top of the 200-entry cap). Browser
@@ -173,6 +176,10 @@ def openapi():
     paths["/v1/health"] = op("Health check (no auth)")
     paths["/v1/openapi.json"] = op("This OpenAPI 3.1 document")
     paths["/v1/auth/check"] = op("Verify your token works; returns a masked preview/fingerprint only")
+    paths["/v1/auth/session"] = op(
+        "Exchange the real token (JSON body, once) for a signed session cookie — "
+        "use when a proxy strips Authorization/X-API-Token headers",
+        "post", {"token": S})
     paths["/v1/status"] = op("Device status: OS, disk, memory, network, uptime")
     paths["/v1/screen/screenshot"] = op("Screenshot PNG (base64), on request only")
     paths["/v1/screen/ocr"] = op("OCR of current screen", "post", {})
@@ -232,6 +239,42 @@ def api_token():
     # "does this token match" can never disagree over invisible whitespace
     # pasted into a hosting panel's Variables box.
     return os.environ.get("API_TOKEN", "").strip()
+
+# ---------- Session cookie (fallback when a proxy strips auth headers) ----
+# Some hosting edges strip Authorization and custom X- headers before
+# traffic reaches this process, which silently breaks header-based auth
+# with no way to fix it from here. POST /v1/auth/session sends the real
+# token once in a JSON body (bodies pass through proxies untouched; that is
+# the one channel every REST API depends on working) and gets back a
+# signed, time-limited cookie. The cookie is just HMAC(API_TOKEN, payload)
+# — stateless, no server-side session store, and it stops working the
+# moment API_TOKEN is rotated. The real token is still never put in a URL
+# or logged anywhere (the body that carries it once is never logged either
+# — OP_LOG only ever records method/path/result/code).
+SESSION_COOKIE = "helo_session"
+SESSION_TTL_S = 12 * 3600
+
+def _b64u(data):
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+def _b64u_decode(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+def make_session_cookie(secret):
+    payload = _b64u(json.dumps({"exp": int(time.time()) + SESSION_TTL_S}).encode())
+    sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+def verify_session_cookie(value, secret):
+    try:
+        payload, sig = value.split(".", 1)
+        expected = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return False
+        data = json.loads(_b64u_decode(payload))
+        return float(data.get("exp", 0)) > time.time()
+    except Exception:
+        return False
 
 def need_confirm(body):
     if body.get("confirm") is not True:
@@ -569,11 +612,13 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a):
         pass
-    def send_json(self, code, obj):
+    def send_json(self, code, obj, set_cookie=None):
         data = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        if set_cookie:
+            self.send_header("Set-Cookie", set_cookie)
         self.end_headers()
         self.wfile.write(data)
     def auth_ok(self):
@@ -593,7 +638,16 @@ class Handler(BaseHTTPRequestHandler):
             return hmac.compare_digest(auth[7:].strip(), token)
         alt = self.headers.get("X-API-Token", "").strip()
         if alt:
-            return hmac.compare_digest(alt, token)
+            if hmac.compare_digest(alt, token):
+                return True
+        # Fallback: a session cookie from POST /v1/auth/session, for hosts
+        # whose proxy strips both headers above.
+        cookie_header = self.headers.get("Cookie", "")
+        for part in cookie_header.split(";"):
+            part = part.strip()
+            if part.startswith(SESSION_COOKIE + "="):
+                if verify_session_cookie(part[len(SESSION_COOKIE) + 1:], token):
+                    return True
         return False
     def rate_ok(self):
         now = time.time()
@@ -614,10 +668,36 @@ class Handler(BaseHTTPRequestHandler):
             if not self.rate_ok():
                 raise ApiError(429, "rate limit")
             if parsed.path == "/v1/health":
+                # Diagnostic only: header NAMES this process actually
+                # received (never values — the token's value is never
+                # echoed anywhere). Lets you confirm whether a hosting
+                # edge/proxy strips Authorization or X-API-Token before
+                # traffic ever reaches this script.
+                seen = sorted(self.headers.keys())
                 return self.send_json(200, {"request_id": req_id, "ok": True,
-                    "result": {"status": "up", "api_enabled": bool(api_token())}})
+                    "result": {"status": "up", "api_enabled": bool(api_token()),
+                               "received_header_names": seen}})
             if not api_token():
                 raise ApiError(503, "API disabled: set API_TOKEN env var")
+            if parsed.path == "/v1/auth/session" and self.command == "POST":
+                # Bootstraps a session without needing Authorization/
+                # X-API-Token to already work: the real token travels once,
+                # in the JSON body (never logged — OP_LOG never records
+                # bodies — and never in the URL).
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > MAX_BODY:
+                    raise ApiError(413, "body too large")
+                raw = self.rfile.read(length) if length else b""
+                body = json.loads(raw) if raw else {}
+                supplied = str(body.get("token", "")).strip()
+                if not supplied or not hmac.compare_digest(supplied, api_token()):
+                    raise ApiError(401, "unauthorized")
+                cookie = (f"{SESSION_COOKIE}={make_session_cookie(api_token())}; "
+                          f"HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_S}")
+                self.send_json(200, {"request_id": req_id, "ok": True,
+                    "result": {"authenticated": True, "expires_in_s": SESSION_TTL_S}},
+                    set_cookie=cookie)
+                return
             if not self.auth_ok():
                 raise ApiError(401, "unauthorized")
             length = int(self.headers.get("Content-Length") or 0)

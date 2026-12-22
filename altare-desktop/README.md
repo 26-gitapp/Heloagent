@@ -136,12 +136,23 @@ never commit it) to enable; unset = API disabled. Optional
 Auth accepts either header — `Authorization: Bearer <token>` or
 `X-API-Token: <token>` — same token, same constant-time check; never put
 the token in a URL/query string.
+If your hosting edge strips both of those headers before they reach the
+container (seen on some Altare/Pelican-based deployments — check with
+`GET /v1/health`, whose `received_header_names` lists exactly what this
+script received), use the cookie bootstrap instead: `POST
+/v1/auth/session {"token":"..."}` once, body only, which returns a signed
+session cookie every other endpoint also accepts. The real token still
+never appears in a URL or in any log either way.
 
 ```bash
 BASE=https://<name>.go.altare.global
 curl $BASE/v1/health
 curl -H "Authorization: Bearer $API_TOKEN" $BASE/v1/status
 curl -H "X-API-Token: $API_TOKEN" $BASE/v1/status   # equivalent header
+# If headers get stripped by the proxy, use the cookie instead:
+curl -c cookies.txt -X POST -H 'Content-Type: application/json' \
+  -d "{\"token\":\"$API_TOKEN\"}" $BASE/v1/auth/session
+curl -b cookies.txt $BASE/v1/status
 curl -H "Authorization: Bearer $API_TOKEN" $BASE/v1/openapi.json
 curl -X POST -H "Authorization: Bearer $API_TOKEN" \
   -H 'Content-Type: application/json' \

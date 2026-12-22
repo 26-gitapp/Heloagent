@@ -62,6 +62,31 @@
         }
       }
     },
+    "/v1/auth/session": {
+      "post": {
+        "summary": "Exchange the real token (JSON body, once) for a signed session cookie — use when a proxy strips Authorization/X-API-Token headers",
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/status": {
       "get": {
         "summary": "Device status: OS, disk, memory, network, uptime",

@@ -82,9 +82,11 @@ make_icon xterm "Terminal" "xterm" \
   "utilities-terminal" "System;TerminalEmulator;"
 
 # pcmanfm desktop: double-click to open, dark background, icons visible.
+# quick_exec=1: launch desktop icons directly, no "executable script" prompt.
 cat > "$HOME/.config/libfm/libfm.conf" <<'EOF'
 [config]
 single_click=0
+quick_exec=1
 EOF
 cat > "$HOME/.config/pcmanfm/default/desktop-items-0.conf" <<'EOF'
 [*]

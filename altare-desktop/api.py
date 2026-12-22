@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+"""Helo Desktop API: token-authenticated REST control of this desktop.
+
+Stdlib only. Listens on $PORT (6080): /v1/* is the API, everything else is
+proxied to websockify/noVNC on 127.0.0.1:6081 (incl. WebSocket upgrade).
+Auth: Authorization: Bearer $API_TOKEN. If API_TOKEN is unset the API is
+disabled (503) and only noVNC is served. Optional API_TOKEN_EXPIRES (unix ts).
+No Tailscale; rides the Altare HTTPS domain. Secrets/typed text/clipboard/
+screenshots are never logged; op log keeps time/type/result/code only.
+"""
+import base64, collections, hashlib, hmac, json, os, platform, re, shutil
+import socket, subprocess, sys, threading, time, urllib.request, uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs, quote
+
+HOME = Path(os.environ.get("HOME", "/home/desktop")).resolve()
+PORT = int(os.environ.get("PORT", "6080"))
+VNC_UPSTREAM = ("127.0.0.1", 6081)
+CDP = "http://127.0.0.1:9222"
+MAX_BODY = 10 * 1024 * 1024
+START = time.time()
+OP_LOG = collections.deque(maxlen=200)
+IDEMPOTENCY = {}
+RATE = collections.defaultdict(list)
+LOCK = threading.Lock()
+APPS = {
+    "chrome": [str(HOME / ".local/bin/google-chrome")],
+    "google-chrome": [str(HOME / ".local/bin/google-chrome")],
+    "v2rayn": [str(HOME / ".local/bin/v2rayn")],
+    "files": ["pcmanfm", str(HOME)],
+    "pcmanfm": ["pcmanfm", str(HOME)],
+    "terminal": ["xterm"],
+    "xterm": ["xterm"],
+}
+
+def run(cmd, timeout=15, cwd=None, input_text=None):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           cwd=cwd, input=input_text,
+                           env={**os.environ, "DISPLAY": ":99"})
+        return p.returncode, p.stdout[-200000:], p.stderr[-200000:]
+    except subprocess.TimeoutExpired as e:
+        return 124, (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
+    except Exception as e:
+        return 127, "", str(e)
+
+def guard_path(raw):
+    p = Path(raw or ".")
+    if not p.is_absolute():
+        p = HOME / p
+    p = p.resolve()
+    if p != HOME and HOME not in p.parents:
+        raise ValueError("path outside home")
+    return p
+
+# ---------- Chrome DevTools Protocol (minimal websocket client) ----------
+def cdp_tabs():
+    with urllib.request.urlopen(CDP + "/json/list", timeout=5) as r:
+        return [t for t in json.load(r) if t.get("type") == "page"]
+
+def ws_call(ws_url, method, params=None):
+    u = urlparse(ws_url)
+    sock = socket.create_connection((u.hostname, u.port), timeout=10)
+    key = base64.b64encode(os.urandom(16)).decode()
+    sock.sendall((f"GET {u.path} HTTP/1.1\r\nHost: {u.hostname}:{u.port}\r\n"
+                  "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                  f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise IOError("CDP handshake failed")
+        buf += chunk
+    payload = json.dumps({"id": 1, "method": method, "params": params or {}}).encode()
+    mask = os.urandom(4)
+    header = bytearray([0x81])
+    n = len(payload)
+    if n < 126:
+        header.append(0x80 | n)
+    elif n < 65536:
+        header.append(0x80 | 126); header += n.to_bytes(2, "big")
+    else:
+        header.append(0x80 | 127); header += n.to_bytes(8, "big")
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    sock.sendall(bytes(header) + mask + masked)
+    data = buf.split(b"\r\n\r\n", 1)[1]
+    def need(k):
+        nonlocal data
+        while len(data) < k:
+            chunk = sock.recv(65536)
+            if not chunk:
+                raise IOError("CDP closed")
+            data += chunk
+    while True:
+        need(2)
+        fin, opcode = data[0] & 0x80, data[0] & 0x0F
+        ln = data[1] & 0x7F; off = 2
+        if ln == 126:
+            need(4); ln = int.from_bytes(data[2:4], "big"); off = 4
+        elif ln == 127:
+            need(10); ln = int.from_bytes(data[2:10], "big"); off = 10
+        need(off + ln)
+        frame, data = data[off:off + ln], data[off + ln:]
+        if opcode == 1 and fin:
+            msg = json.loads(frame)
+            if msg.get("id") == 1:
+                sock.close()
+                if "error" in msg:
+                    raise IOError(str(msg["error"])[:500])
+                return msg.get("result", {})
+
+def cdp_eval(tab, expr):
+    r = ws_call(tab["webSocketDebuggerUrl"], "Runtime.evaluate",
+                {"expression": expr, "returnByValue": True, "awaitPromise": True})
+    if "exceptionDetails" in r:
+        raise IOError(str(r["exceptionDetails"])[:500])
+    return r.get("result", {}).get("value")
+
+def pick_tab(tab_id=None):
+    tabs = cdp_tabs()
+    if not tabs:
+        raise IOError("no browser tabs (Chrome not running?)")
+    if tab_id:
+        for t in tabs:
+            if t["id"] == tab_id:
+                return t
+        raise IOError("tab not found")
+    return tabs[0]
+
+# ---------- OpenAPI ----------
+def openapi():
+    paths = {}
+    def op(summary, method="get", body=None):
+        o = {"summary": summary, "responses": {"200": {"description": "ok"}}}
+        if body:
+            o["requestBody"] = {"required": True, "content": {
+                "application/json": {"schema": {"type": "object", "properties": body}}}}
+        return {method: o}
+    S = {"type": "string"}; I = {"type": "integer"}; B = {"type": "boolean"}
+    paths["/v1/health"] = op("Health check (no auth)")
+    paths["/v1/openapi.json"] = op("This OpenAPI 3.1 document")
+    paths["/v1/status"] = op("Device status: OS, disk, memory, network, uptime")
+    paths["/v1/screen/screenshot"] = op("Screenshot PNG (base64), on request only")
+    paths["/v1/screen/ocr"] = op("OCR of current screen", "post", {})
+    paths["/v1/windows"] = op("List windows")
+    paths["/v1/windows/focus"] = op("Focus window by id or title", "post", {"id": S, "title": S})
+    paths["/v1/input"] = op("click/move/scroll/key/type", "post",
+        {"action": S, "x": I, "y": I, "button": I, "text": S, "keys": S, "amount": I})
+    paths["/v1/clipboard"] = {**op("Get clipboard"), **op("Set clipboard", "post", {"text": S})}
+    paths["/v1/apps"] = op("List launchable apps")
+    paths["/v1/apps/launch"] = op("Launch app: chrome|v2rayn|files|terminal", "post", {"app": S})
+    paths["/v1/apps/close"] = op("Close app by name or pid (confirm)", "post", {"app": S, "pid": I, "confirm": B})
+    paths["/v1/processes"] = op("List processes")
+    paths["/v1/processes/kill"] = op("Kill process (confirm)", "post", {"pid": I, "confirm": B})
+    paths["/v1/browser/tabs"] = op("List browser tabs")
+    paths["/v1/browser"] = op("goto/back/forward/reload/new_tab/close_tab/activate", "post",
+        {"action": S, "url": S, "tab_id": S})
+    paths["/v1/browser/text"] = op("Page title/url/text")
+    paths["/v1/browser/accessibility"] = op("Accessibility tree (CDP)")
+    paths["/v1/browser/click"] = op("Click by text or CSS selector", "post", {"text": S, "selector": S, "tab_id": S})
+    paths["/v1/browser/fill"] = op("Fill input by CSS selector", "post", {"selector": S, "text": S, "tab_id": S})
+    paths["/v1/files"] = op("List directory (?path=)")
+    paths["/v1/files/search"] = op("Search files (?q=&path=)")
+    paths["/v1/files/read"] = op("Read text file (?path=)")
+    paths["/v1/files/download"] = op("Download file base64 (?path=)")
+    paths["/v1/files/write"] = op("Write text file (confirm to overwrite)", "post", {"path": S, "content": S, "confirm": B})
+    paths["/v1/files/create"] = op("Create file/dir", "post", {"path": S, "type": S})
+    paths["/v1/files/upload"] = op("Upload base64 (confirm to overwrite)", "post", {"path": S, "content_base64": S, "confirm": B})
+    paths["/v1/files/copy"] = op("Copy", "post", {"src": S, "dst": S, "confirm": B})
+    paths["/v1/files/move"] = op("Move/rename", "post", {"src": S, "dst": S, "confirm": B})
+    paths["/v1/files/delete"] = op("Delete (confirm)", "post", {"path": S, "confirm": B})
+    paths["/v1/exec"] = op("Run command", "post", {"cmd": S, "cwd": S, "timeout": I})
+    paths["/v1/settings"] = {**op("Device settings"), **op("Change display resolution (confirm)", "post",
+        {"display_resolution": S, "confirm": B})}
+    paths["/v1/system/restart-desktop"] = op("Restart desktop pieces (confirm)", "post", {"confirm": B})
+    paths["/v1/logs"] = op("Operational log (time/type/result/code only)")
+    return {"openapi": "3.1.0",
+            "info": {"title": "Helo Desktop API", "version": "1.0.0"},
+            "servers": [{"url": "/"}],
+            "components": {"securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}},
+            "security": [{"bearer": []}], "paths": paths}
+
+# ---------- API logic ----------
+class ApiError(Exception):
+    def __init__(self, code, msg):
+        self.code, self.msg = code, msg
+
+def need_confirm(body):
+    if body.get("confirm") is not True:
+        raise ApiError(409, "confirmation required: resend with confirm:true")
+
+def handle(method, path, query, body):
+    q = {k: v[0] for k, v in query.items()}
+    if path == "/v1/openapi.json":
+        return openapi()
+    if path == "/v1/status":
+        du = shutil.disk_usage(HOME)
+        mem = {}
+        for line in Path("/proc/meminfo").read_text().splitlines()[:3]:
+            k, v = line.split(":"); mem[k] = v.strip()
+        _, ips, _ = run(["hostname", "-I"])
+        return {"up": True, "os": platform.platform(), "uptime_s": int(time.time() - START),
+                "disk": {"total": du.total, "free": du.free}, "memory": mem,
+                "network": {"addresses": ips.split()}, "display": "1280x800",
+                "api_enabled": bool(os.environ.get("API_TOKEN"))}
+    if path == "/v1/logs":
+        return {"log": list(OP_LOG)}
+    if path == "/v1/screen/screenshot":
+        f = "/tmp/helo-shot.png"
+        rc, _, err = run(["scrot", "-o", f])
+        if rc != 0:
+            raise ApiError(500, f"screenshot failed: {err[:200]}")
+        return {"format": "png", "image_base64": base64.b64encode(Path(f).read_bytes()).decode()}
+    if path == "/v1/screen/ocr":
+        f = "/tmp/helo-shot.png"
+        run(["scrot", "-o", f])
+        rc, out, err = run(["tesseract", f, "stdout"], timeout=60)
+        if rc != 0:
+            raise ApiError(500, f"ocr failed: {err[:200]}")
+        return {"text": out[:50000]}
+    if path == "/v1/windows":
+        rc, out, _ = run(["wmctrl", "-lG"])
+        wins = []
+        for line in out.splitlines():
+            parts = line.split(None, 7)
+            if len(parts) >= 8:
+                wins.append({"id": parts[0], "desktop": parts[1], "x": parts[2], "y": parts[3],
+                             "w": parts[4], "h": parts[5], "title": parts[7]})
+        return {"windows": wins}
+    if path == "/v1/windows/focus":
+        target = body.get("id") or body.get("title") or ""
+        flag = "-i" if body.get("id") else ""
+        rc, _, err = run(["wmctrl"] + ([flag] if flag else []) + ["-a", target])
+        if rc != 0:
+            raise ApiError(404, f"window not found: {err[:200]}")
+        return {"focused": target}
+    if path == "/v1/input":
+        a = body.get("action")
+        if a == "click":
+            cmd = ["xdotool", "mousemove", str(int(body["x"])), str(int(body["y"])),
+                   "click", str(int(body.get("button", 1)))]
+        elif a == "move":
+            cmd = ["xdotool", "mousemove", str(int(body["x"])), str(int(body["y"]))]
+        elif a == "scroll":
+            btn = "4" if int(body.get("amount", 3)) >= 0 else "5"
+            cmd = ["xdotool", "click", "--repeat", str(abs(int(body.get("amount", 3)))), btn]
+        elif a == "key":
+            cmd = ["xdotool", "key", "--", str(body["keys"])]
+        elif a == "type":
+            cmd = ["xdotool", "type", "--delay", "10", "--", str(body["text"])]
+        else:
+            raise ApiError(400, "action must be click|move|scroll|key|type")
+        rc, _, err = run(cmd)
+        if rc != 0:
+            raise ApiError(500, err[:200])
+        return {"done": a}
+    if path == "/v1/clipboard":
+        if method == "GET":
+            rc, out, _ = run(["xclip", "-selection", "clipboard", "-o"])
+            return {"text": out if rc == 0 else ""}
+        p = subprocess.run(["xclip", "-selection", "clipboard", "-i"],
+                           input=str(body.get("text", "")), text=True,
+                           env={**os.environ, "DISPLAY": ":99"})
+        return {"done": True}
+    if path == "/v1/apps":
+        return {"apps": sorted(set(APPS))}
+    if path == "/v1/apps/launch":
+        app = str(body.get("app", "")).lower()
+        if app not in APPS:
+            raise ApiError(400, f"unknown app; allowed: {sorted(set(APPS))}")
+        subprocess.Popen(APPS[app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         env={**os.environ, "DISPLAY": ":99"}, start_new_session=True)
+        return {"launched": app}
+    if path == "/v1/apps/close":
+        need_confirm(body)
+        if body.get("pid"):
+            os.kill(int(body["pid"]), 15); return {"closed_pid": int(body["pid"])}
+        app = str(body.get("app", "")).lower()
+        pattern = {"chrome": "google-chrome", "google-chrome": "google-chrome",
+                   "v2rayn": "v2rayN", "files": "pcmanfm", "pcmanfm": "pcmanfm",
+                   "terminal": "xterm", "xterm": "xterm"}.get(app)
+        if not pattern:
+            raise ApiError(400, "unknown app")
+        run(["pkill", "-f", pattern])
+        return {"closed": app}
+    if path == "/v1/processes":
+        procs = []
+        for d in Path("/proc").iterdir():
+            if d.name.isdigit():
+                try:
+                    cmd = (d / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+                    procs.append({"pid": int(d.name), "cmd": cmd[:300]})
+                except Exception:
+                    pass
+        return {"processes": sorted(procs, key=lambda x: x["pid"])}
+    if path == "/v1/processes/kill":
+        need_confirm(body)
+        pid = int(body["pid"])
+        if pid in (1, os.getpid()):
+            raise ApiError(403, "refusing to kill pid 1 or the API itself")
+        os.kill(pid, 15)
+        return {"killed": pid}
+    if path == "/v1/browser/tabs":
+        return {"tabs": [{"id": t["id"], "title": t.get("title"), "url": t.get("url")} for t in cdp_tabs()]}
+    if path == "/v1/browser":
+        a = body.get("action")
+        if a == "new_tab":
+            url = body.get("url", "about:blank")
+            req = urllib.request.Request(CDP + "/json/new?" + quote(url, safe=":/?&=#%"), method="PUT")
+            with urllib.request.urlopen(req, timeout=5) as r:
+                t = json.load(r)
+            return {"tab": {"id": t["id"], "url": t.get("url")}}
+        tab = pick_tab(body.get("tab_id"))
+        if a == "goto":
+            ws_call(tab["webSocketDebuggerUrl"], "Page.navigate", {"url": body["url"]})
+        elif a == "back":
+            cdp_eval(tab, "history.back()")
+        elif a == "forward":
+            cdp_eval(tab, "history.forward()")
+        elif a == "reload":
+            ws_call(tab["webSocketDebuggerUrl"], "Page.reload")
+        elif a == "close_tab":
+            urllib.request.urlopen(CDP + "/json/close/" + tab["id"], timeout=5).read()
+        elif a == "activate":
+            urllib.request.urlopen(CDP + "/json/activate/" + tab["id"], timeout=5).read()
+        else:
+            raise ApiError(400, "action must be goto|back|forward|reload|new_tab|close_tab|activate")
+        time.sleep(0.5)
+        tabs = cdp_tabs()
+        cur = next((t for t in tabs if t["id"] == tab["id"]), tabs[0] if tabs else {})
+        return {"done": a, "tab": {"id": cur.get("id"), "title": cur.get("title"), "url": cur.get("url")}}
+    if path == "/v1/browser/text":
+        tab = pick_tab(q.get("tab_id"))
+        text = cdp_eval(tab, "document.body ? document.body.innerText.slice(0,50000) : ''")
+        return {"title": tab.get("title"), "url": tab.get("url"), "text": text}
+    if path == "/v1/browser/accessibility":
+        tab = pick_tab(q.get("tab_id"))
+        ws_call(tab["webSocketDebuggerUrl"], "Accessibility.enable")
+        r = ws_call(tab["webSocketDebuggerUrl"], "Accessibility.getFullAXTree")
+        nodes = [{"role": n.get("role", {}).get("value"), "name": n.get("name", {}).get("value"),
+                  "ignored": n.get("ignored")} for n in r.get("nodes", [])[:2000]]
+        return {"nodes": nodes}
+    if path == "/v1/browser/click":
+        tab = pick_tab(body.get("tab_id"))
+        if body.get("selector"):
+            expr = f"(()=>{{const e=document.querySelector({json.dumps(body['selector'])});if(!e)return false;e.scrollIntoView();e.click();return true}})()"
+        else:
+            expr = ("(()=>{const t=%s;const els=[...document.querySelectorAll('a,button,[role=button],input')];"
+                    "const e=els.find(e=>(e.innerText||e.value||'').trim().includes(t));"
+                    "if(!e)return false;e.scrollIntoView();e.click();return true})()" % json.dumps(body.get("text", "")))
+        if not cdp_eval(tab, expr):
+            raise ApiError(404, "element not found")
+        return {"clicked": True}
+    if path == "/v1/browser/fill":
+        tab = pick_tab(body.get("tab_id"))
+        expr = ("(()=>{const e=document.querySelector(%s);if(!e)return false;e.focus();"
+                "e.value=%s;e.dispatchEvent(new Event('input',{bubbles:true}));"
+                "e.dispatchEvent(new Event('change',{bubbles:true}));return true})()"
+                % (json.dumps(body["selector"]), json.dumps(body.get("text", ""))))
+        if not cdp_eval(tab, expr):
+            raise ApiError(404, "element not found")
+        return {"filled": True}
+    if path.startswith("/v1/files"):
+        return files(method, path, q, body)
+    if path == "/v1/exec":
+        cmd = body.get("cmd")
+        if not cmd:
+            raise ApiError(400, "cmd required")
+        timeout = min(int(body.get("timeout", 30)), 120)
+        cwd = str(guard_path(body.get("cwd", ".")))
+        if isinstance(cmd, list):
+            rc, out, err = run([str(c) for c in cmd], timeout=timeout, cwd=cwd)
+        else:
+            try:
+                p = subprocess.run(str(cmd), shell=True, capture_output=True, text=True,
+                                   timeout=timeout, cwd=cwd,
+                                   env={**os.environ, "DISPLAY": ":99"})
+                rc, out, err = p.returncode, p.stdout[-200000:], p.stderr[-200000:]
+            except subprocess.TimeoutExpired:
+                rc, out, err = 124, "", "timeout"
+        return {"exit_code": rc, "stdout": out, "stderr": err, "cwd": cwd}
+    if path == "/v1/settings":
+        if method == "GET":
+            _, out, _ = run(["xrandr"])
+            cur = next((l.strip() for l in out.splitlines() if "*" in l), "")
+            return {"display": cur, "sound": "unsupported (no audio in container)",
+                    "camera": "unsupported/disabled", "microphone": "unsupported/disabled",
+                    "network": "managed by Altare"}
+        need_confirm(body)
+        res = str(body.get("display_resolution", ""))
+        if not re.fullmatch(r"\d{3,4}x\d{3,4}", res):
+            raise ApiError(400, "display_resolution like 1280x800")
+        rc, _, err = run(["xrandr", "-s", res])
+        if rc != 0:
+            raise ApiError(500, err[:200])
+        return {"display_resolution": res}
+    if path == "/v1/system/restart-desktop":
+        need_confirm(body)
+        for name in ("openbox", "pcmanfm", "tint2"):
+            run(["pkill", "-x", name])
+        return {"restarting": "desktop pieces (supervisor restarts them)"}
+    raise ApiError(404, "unknown endpoint")
+
+def files(method, path, q, body):
+    if path == "/v1/files":
+        p = guard_path(q.get("path", "."))
+        items = [{"name": c.name, "path": str(c), "dir": c.is_dir(),
+                  "size": c.stat().st_size if c.is_file() else None}
+                 for c in sorted(p.iterdir(), key=lambda x: x.name)]
+        return {"path": str(p), "items": items}
+    if path == "/v1/files/search":
+        base = guard_path(q.get("path", "."))
+        needle = q.get("q", "").lower()
+        hits = [str(p) for p in base.rglob("*") if needle in p.name.lower()][:500]
+        return {"results": hits}
+    if path == "/v1/files/read":
+        p = guard_path(q["path"])
+        return {"path": str(p), "content": p.read_text(errors="replace")[:500000]}
+    if path == "/v1/files/download":
+        p = guard_path(q["path"])
+        return {"path": str(p), "content_base64": base64.b64encode(p.read_bytes()).decode()}
+    if path == "/v1/files/write":
+        p = guard_path(body["path"])
+        if p.exists():
+            need_confirm(body)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(str(body.get("content", "")))
+        return {"path": str(p), "bytes": p.stat().st_size}
+    if path == "/v1/files/upload":
+        p = guard_path(body["path"])
+        if p.exists():
+            need_confirm(body)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(base64.b64decode(body["content_base64"]))
+        return {"path": str(p), "bytes": p.stat().st_size}
+    if path == "/v1/files/create":
+        p = guard_path(body["path"])
+        if body.get("type") == "dir":
+            p.mkdir(parents=True, exist_ok=True)
+        else:
+            p.parent.mkdir(parents=True, exist_ok=True); p.touch(exist_ok=True)
+        return {"path": str(p)}
+    if path in ("/v1/files/copy", "/v1/files/move"):
+        src, dst = guard_path(body["src"]), guard_path(body["dst"])
+        if dst.exists():
+            need_confirm(body)
+        if path.endswith("copy"):
+            shutil.copytree(src, dst, dirs_exist_ok=True) if src.is_dir() else shutil.copy2(src, dst)
+        else:
+            shutil.move(str(src), str(dst))
+        return {"src": str(src), "dst": str(dst)}
+    if path == "/v1/files/delete":
+        need_confirm(body)
+        p = guard_path(body["path"])
+        if p == HOME:
+            raise ApiError(403, "refusing to delete home")
+        shutil.rmtree(p) if p.is_dir() else p.unlink()
+        return {"deleted": str(p)}
+    raise ApiError(404, "unknown files endpoint")
+
+# ---------- HTTP server + noVNC proxy ----------
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a):
+        pass
+    def send_json(self, code, obj):
+        data = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def auth_ok(self):
+        token = os.environ.get("API_TOKEN", "")
+        if not token:
+            return False
+        exp = os.environ.get("API_TOKEN_EXPIRES", "")
+        if exp and time.time() > float(exp):
+            return False
+        given = self.headers.get("Authorization", "")
+        return given.startswith("Bearer ") and hmac.compare_digest(given[7:], token)
+    def rate_ok(self):
+        now = time.time()
+        with LOCK:
+            hits = [t for t in RATE[self.client_address[0]] if now - t < 60]
+            hits.append(now); RATE[self.client_address[0]] = hits
+            return len(hits) <= 240
+    def do_GET(self): self.route()
+    def do_POST(self): self.route()
+    def route(self):
+        parsed = urlparse(self.path)
+        if not parsed.path.startswith("/v1/"):
+            return self.proxy()
+        req_id = uuid.uuid4().hex[:16]
+        started = time.time()
+        code = 200
+        try:
+            if not self.rate_ok():
+                raise ApiError(429, "rate limit")
+            if parsed.path == "/v1/health":
+                return self.send_json(200, {"request_id": req_id, "ok": True,
+                    "result": {"status": "up", "api_enabled": bool(os.environ.get("API_TOKEN"))}})
+            if not os.environ.get("API_TOKEN"):
+                raise ApiError(503, "API disabled: set API_TOKEN env var")
+            if not self.auth_ok():
+                raise ApiError(401, "unauthorized")
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY:
+                raise ApiError(413, "body too large")
+            raw = self.rfile.read(length) if length else b""
+            body = json.loads(raw) if raw else {}
+            idem = self.headers.get("Idempotency-Key")
+            if idem and self.command == "POST":
+                with LOCK:
+                    if idem in IDEMPOTENCY:
+                        c, payload = IDEMPOTENCY[idem]
+                        return self.send_json(c, payload)
+            if parsed.path == "/v1/openapi.json":
+                return self.send_json(200, openapi())
+            result = handle(self.command, parsed.path, parse_qs(parsed.query), body)
+            payload = {"request_id": req_id, "ok": True, "result": result}
+            if idem and self.command == "POST":
+                with LOCK:
+                    IDEMPOTENCY[idem] = (200, payload)
+                    if len(IDEMPOTENCY) > 500:
+                        IDEMPOTENCY.pop(next(iter(IDEMPOTENCY)))
+            self.send_json(200, payload)
+        except ApiError as e:
+            code = e.code
+            self.send_json(code, {"request_id": req_id, "ok": False,
+                                  "error": {"code": code, "message": e.msg}})
+        except Exception as e:
+            code = 500
+            self.send_json(500, {"request_id": req_id, "ok": False,
+                                 "error": {"code": 500, "message": str(e)[:300]}})
+        finally:
+            OP_LOG.append({"time": int(started), "type": f"{self.command} {parsed.path}",
+                           "result": "ok" if code == 200 else "error", "code": code})
+    def proxy(self):
+        try:
+            upstream = socket.create_connection(VNC_UPSTREAM, timeout=10)
+        except Exception:
+            return self.send_json(502, {"ok": False, "error": {"code": 502, "message": "noVNC upstream down"}})
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        head = f"{self.command} {self.path} HTTP/1.1\r\n"
+        for k, v in self.headers.items():
+            if k.lower() not in ("host", "connection", "content-length"):
+                head += f"{k}: {v}\r\n"
+        head += f"Host: {VNC_UPSTREAM[0]}:{VNC_UPSTREAM[1]}\r\nContent-Length: {len(body)}\r\n\r\n"
+        upstream.sendall(head.encode() + body)
+        self.connection.settimeout(120)
+        upstream.settimeout(120)
+        def pump(src, dst):
+            try:
+                while True:
+                    data = src.recv(65536)
+                    if not data:
+                        break
+                    dst.sendall(data)
+            except Exception:
+                pass
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except Exception:
+                pass
+        t = threading.Thread(target=pump, args=(self.connection, upstream), daemon=True)
+        t.start()
+        pump(upstream, self.connection)
+        t.join(timeout=2)
+        upstream.close()
+        self.close_connection = True
+
+if __name__ == "__main__":
+    print(f"[api] listening 0.0.0.0:{PORT} api_enabled={bool(os.environ.get('API_TOKEN'))}", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

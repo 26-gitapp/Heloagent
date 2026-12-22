@@ -1,4 +1,4 @@
-# Altare Desktop — Chrome + Firefox in your browser
+# Helo Desktop — Chrome + v2rayN in your browser
 
 A lightweight Linux desktop (Xvfb + Openbox) with **original Google Chrome**
 and **original Mozilla Firefox**, served through noVNC. Built for Altare
@@ -101,3 +101,38 @@ bash install.sh
 DESKTOP_PASSWORD=choose-one PORT=6080 bash start.sh
 # open http://localhost:6080/vnc.html
 ```
+
+## REST API (agent control)
+
+Same HTTPS address, path `/v1/*`. Set env `API_TOKEN` (strong random,
+never commit it) to enable; unset = API disabled. Optional
+`API_TOKEN_EXPIRES` (unix timestamp). Rotate/revoke instantly by changing
+`API_TOKEN` in Altare and redeploying. No Tailscale.
+
+```bash
+BASE=https://<name>.go.altare.global
+curl $BASE/v1/health
+curl -H "Authorization: Bearer $API_TOKEN" $BASE/v1/status
+curl -H "Authorization: Bearer $API_TOKEN" $BASE/v1/openapi.json
+curl -X POST -H "Authorization: Bearer $API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"goto","url":"https://example.com"}' $BASE/v1/browser
+curl -X POST -H "Authorization: Bearer $API_TOKEN" \
+  -d '{"cmd":"ls ~"}' $BASE/v1/exec
+```
+
+Endpoints: status, screenshot, OCR, windows/focus, input
+(click/move/scroll/key/type), clipboard, apps launch/close, processes/kill,
+browser tabs/goto/back/forward/reload/text/accessibility/click/fill,
+files list/search/read/write/create/upload/download/copy/move/delete,
+exec, settings, restart-desktop, logs. Destructive actions need
+`"confirm":true`. Responses: `{request_id, ok, result|error}`.
+`Idempotency-Key` header supported on POST. Full contract:
+`GET /v1/openapi.json` (auth required).
+
+Security: the token gives full desktop control incl. command execution —
+treat it like a password, give it only to a trusted agent, never put it in
+a URL or commit it. Logs keep only time/type/result/code.
+Unsupported in container: sound, camera, microphone, OS restart/shutdown,
+admin/sudo. Desktop has a tint2 taskbar (minimized windows restore from it)
+and icons launch directly.

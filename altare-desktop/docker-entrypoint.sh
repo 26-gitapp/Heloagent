@@ -29,7 +29,8 @@ if ! pgrep -f "google-chrome.*--user-data-dir=$PROFILE" >/dev/null 2>&1; then
   rm -f "$PROFILE/SingletonLock" "$PROFILE/SingletonSocket" "$PROFILE/SingletonCookie"
 fi
 exec /usr/bin/google-chrome --no-sandbox --disable-dev-shm-usage \
-  --disable-gpu --no-first-run --user-data-dir="$PROFILE" "$@"
+  --disable-gpu --no-first-run --remote-debugging-port=9222 \
+  --remote-debugging-address=127.0.0.1 --user-data-dir="$PROFILE" "$@"
 EOF
 
 # v2rayN: run from a writable copy in the persistent home so configs
@@ -124,10 +125,48 @@ cat > "$HOME/.config/openbox/menu.xml" <<EOF
     <item label="v2rayN"><action name="Execute"><command>$HOME/.local/bin/v2rayn</command></action></item>
     <item label="Files"><action name="Execute"><command>pcmanfm $HOME</command></action></item>
     <item label="Terminal"><action name="Execute"><command>xterm</command></action></item>
-    <separator/>
-    <item label="Reconfigure"><action name="Reconfigure"/></item>
   </menu>
 </openbox_menu>
+EOF
+
+mkdir -p "$HOME/.config/tint2"
+cat > "$HOME/.config/tint2/tint2rc" <<EOF
+panel_monitor = all
+panel_position = bottom center horizontal
+panel_size = 100% 40
+panel_margin = 0 0
+panel_padding = 6 4 6
+panel_background_id = 1
+panel_items = LTSBC
+launcher_item_app = $HOME/Desktop/google-chrome.desktop
+launcher_item_app = $HOME/Desktop/v2rayn.desktop
+launcher_item_app = $HOME/Desktop/pcmanfm.desktop
+launcher_item_app = $HOME/Desktop/xterm.desktop
+launcher_icon_size = 28
+taskbar_mode = single_desktop
+taskbar_padding = 4 4 4
+taskbar_background_id = 0
+task_text = 1
+task_icon = 1
+task_maximum_size = 180 35
+task_padding = 6 4
+task_background_id = 2
+task_active_background_id = 3
+systray_padding = 4 4 4
+time1_format = %H:%M
+clock_padding = 6 4
+background_id = 1
+rounded = 0
+border_width = 0
+background_color = #1a1a2e 100
+background_id = 2
+rounded = 4
+border_width = 0
+background_color = #2d4059 100
+background_id = 3
+rounded = 4
+border_width = 0
+background_color = #ea5455 100
 EOF
 
 PIDS=()
@@ -140,6 +179,7 @@ start_xvfb() {
 }
 start_openbox() { openbox & PIDS+=($!); }
 start_desktop_icons() { pcmanfm --desktop >/dev/null 2>&1 & PIDS+=($!); }
+start_taskbar() { tint2 >/dev/null 2>&1 & PIDS+=($!); }
 start_x11vnc() {
   x11vnc -storepasswd "$DESKTOP_PASSWORD" /tmp/vncpass >/dev/null 2>&1
   chmod 600 /tmp/vncpass
@@ -159,6 +199,7 @@ echo "[desktop] Openbox + desktop icons (pcmanfm)"
 start_openbox
 sleep 1
 start_desktop_icons
+start_taskbar
 echo "[desktop] x11vnc localhost:5900 (password auth)"
 start_x11vnc
 sleep 1
@@ -166,17 +207,22 @@ echo "[desktop] Google Chrome"
 "$HOME/.local/bin/google-chrome" about:blank >/dev/null 2>&1 &
 PIDS+=($!)
 
-echo "[desktop] noVNC on 0.0.0.0:$PORT"
-websockify --web /usr/share/novnc "0.0.0.0:$PORT" localhost:5900 &
+echo "[desktop] noVNC upstream 127.0.0.1:6081, API+proxy on 0.0.0.0:$PORT"
+websockify --web /usr/share/novnc 127.0.0.1:6081 localhost:5900 &
 WS_PID=$!
 PIDS+=($WS_PID)
+sleep 1
+PORT="$PORT" python3 /usr/local/bin/helo-api.py &
+API_PID=$!
+PIDS+=($API_PID)
 
 # Supervision: restart desktop pieces if they die, exit if websockify dies.
-while kill -0 "$WS_PID" 2>/dev/null; do
+while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
   sleep 5
-  pgrep -x Xvfb >/dev/null || { echo "[desktop] Xvfb died, restarting"; start_xvfb; sleep 2; start_openbox; start_desktop_icons; start_x11vnc; }
+  pgrep -x Xvfb >/dev/null || { echo "[desktop] Xvfb died, restarting"; start_xvfb; sleep 2; start_openbox; start_desktop_icons; start_taskbar; start_x11vnc; }
   pgrep -x openbox >/dev/null || { echo "[desktop] Openbox died, restarting"; start_openbox; }
   pgrep -x pcmanfm >/dev/null || { echo "[desktop] pcmanfm died, restarting"; start_desktop_icons; }
+  pgrep -x tint2 >/dev/null || { echo "[desktop] tint2 died, restarting"; start_taskbar; }
   pgrep -x x11vnc >/dev/null || { echo "[desktop] x11vnc died, restarting"; start_x11vnc; }
 done
 echo "[desktop] websockify exited" >&2

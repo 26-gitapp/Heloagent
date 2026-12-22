@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl wget gnupg tzdata \
       xvfb openbox x11vnc novnc websockify xterm dbus-x11 x11-utils \
       pcmanfm gvfs adwaita-icon-theme hicolor-icon-theme \
+      tint2 wmctrl xdotool scrot xclip tesseract-ocr python3 \
       desktop-file-utils xdg-utils \
       fonts-noto-core fonts-dejavu-core fonts-liberation \
       fontconfig libfontconfig1 libfreetype6 \
@@ -53,6 +54,7 @@ RUN useradd -m -u 1001 -s /bin/bash desktop \
     && chown -R desktop:desktop /home/desktop
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY api.py /usr/local/bin/helo-api.py
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 USER desktop

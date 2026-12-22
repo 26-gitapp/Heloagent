@@ -434,7 +434,7 @@ def handle(method, path, query, body):
         return {"display_resolution": res}
     if path == "/v1/system/restart-desktop":
         need_confirm(body)
-        for name in ("openbox", "pcmanfm", "lxpanel"):
+        for name in ("openbox", "pcmanfm", "tint2"):
             run(["pkill", "-x", name])
         return {"restarting": "desktop pieces (supervisor restarts them)"}
     raise ApiError(404, "unknown endpoint")

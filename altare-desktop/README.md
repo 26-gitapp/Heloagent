@@ -166,3 +166,9 @@ Taskbar: left-click a task button to restore/minimize (including
 minimized windows), right-click to close the window. v2rayN normally
 only hides to tray on close; here closing its window exits it
 (relaunch from its icon).
+
+## Altare runtime limits (verified from logs)
+Altare runs this image as uid 1001 with `no_new_privileges`: sudo/root is
+impossible at runtime, so **v2rayN TUN mode cannot work on Altare** (it needs
+root). Use v2rayN SOCKS/system-proxy mode instead. PulseAudio runs user-mode
+with a user-mode D-Bus socket standing in for the system bus.

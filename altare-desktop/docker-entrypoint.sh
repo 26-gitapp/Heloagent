@@ -24,28 +24,11 @@ mkdir -p "$XDG_RUNTIME_DIR/pulse"
 chmod 700 "$XDG_RUNTIME_DIR/pulse"
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
 export PULSE_COOKIE="$XDG_RUNTIME_DIR/pulse/cookie"
-# v2rayN TUN mode asks for a sudo password in the GUI despite passwordless
-# sudo. Give the desktop user a real password = DESKTOP_PASSWORD so that
-# prompt (and pkexec/polkit) accepts the same password as the desktop.
-# chpasswd goes through PAM and silently rejects weak passwords, which
-# left the TUN sudo prompt rejecting the desktop password. Set the hash
-# directly with usermod (bypasses PAM quality checks), log result, and
-# verify the shadow hash actually matches DESKTOP_PASSWORD.
-if HASH="$(openssl passwd -6 "$DESKTOP_PASSWORD" 2>/dev/null)" && \
-   sudo -n usermod -p "$HASH" desktop 2>/tmp/usermod.log; then
-  if sudo -n python3 -c '
-import crypt, os, subprocess, sys
-shadow = subprocess.check_output(["getent", "shadow", "desktop"]).decode().split(":")[1]
-sys.exit(0 if crypt.crypt(os.environ["DESKTOP_PASSWORD"], shadow) == shadow else 1)
-' 2>/dev/null; then
-    echo "[desktop] sudo password set (= DESKTOP_PASSWORD, verified)"
-  else
-    echo "[desktop] WARNING: sudo password set but verification failed" >&2
-  fi
-else
-  echo "[desktop] WARNING: could not set sudo password:" >&2
-  tail -n 3 /tmp/usermod.log 2>/dev/null | sed 's/^/[usermod] /' >&2
-fi
+# NOTE: Altare runs this image as uid 1001 with no_new_privileges, so
+# sudo/root is impossible at runtime ("/etc/sudo.conf owned by uid 1001",
+# "no new privileges flag prevents sudo"). v2rayN TUN mode therefore
+# cannot work on Altare; use system-proxy / SOCKS mode instead.
+echo "[desktop] NOTE: no root/sudo on Altare (no_new_privileges); v2rayN TUN unavailable, use SOCKS/system proxy"
 # Drop stale PulseAudio client/daemon config + cookie from the persistent
 # home: an old client.conf/cookie pointing at a dead server makes pactl
 # and Chrome fail with D-Bus/socket errors after redeploy.
@@ -269,23 +252,16 @@ sleep 2
 if command -v dbus-daemon >/dev/null 2>&1; then
   DBUS_SESSION_BUS_ADDRESS="$(dbus-daemon --session --fork --print-address 2>/dev/null || true)"
   [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && export DBUS_SESSION_BUS_ADDRESS
-  # Some apps also probe the system bus and log "Failed to connect to
-  # system bus"; provide one if we can (passwordless sudo in container).
-  if [ ! -S /run/dbus/system_bus_socket ]; then
-    # PulseAudio probes the system bus; without the socket it logs
-    # "Failed to connect to system bus" and dies on Altare. The earlier
-    # attempt failed silently: dbus-daemon --system needs a machine-id
-    # and /run/dbus owned by messagebus.
-    sudo -n mkdir -p /run/dbus /var/lib/dbus 2>/dev/null
-    sudo -n chown messagebus:messagebus /run/dbus 2>/dev/null
-    sudo -n dbus-uuidgen --ensure=/var/lib/dbus/machine-id 2>/dev/null
-    sudo -n dbus-daemon --system --fork 2>>/tmp/dbus-system.log || true
-  fi
-  if [ -S /run/dbus/system_bus_socket ]; then
-    export DBUS_SYSTEM_BUS_ADDRESS="unix:path=/run/dbus/system_bus_socket"
-    echo "[desktop] system D-Bus socket OK"
+  # PulseAudio probes the SYSTEM bus and dies without the socket, but we
+  # cannot create /run/dbus (no root on Altare). Run a second user-mode
+  # dbus-daemon on a runtime socket and point DBUS_SYSTEM_BUS_ADDRESS at
+  # it: clients probing the "system bus" get a working bus.
+  if dbus-daemon --session --fork \
+       --address="unix:path=$XDG_RUNTIME_DIR/system_bus_socket" 2>>/tmp/dbus-system.log; then
+    export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/system_bus_socket"
+    echo "[desktop] user-mode system D-Bus socket OK"
   else
-    echo "[desktop] WARNING: system D-Bus socket missing; see /tmp/dbus-system.log" >&2
+    echo "[desktop] WARNING: could not start user-mode system D-Bus" >&2
     tail -n 3 /tmp/dbus-system.log 2>/dev/null | sed 's/^/[dbus] /' >&2
   fi
 fi

@@ -64,7 +64,7 @@ COPY tint2rc pulse.pa /usr/local/share/helo/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 # Build-time smoke test simulating Altare conditions: stale/corrupt icon
-# cache in persistent home, no /run/dbus initially, desktop user + sudo.
+# cache in persistent home, no /run/dbus, uid1001 + no_new_privileges (Altare).
 # tint2 and PulseAudio must stay up 10s; system bus socket must appear.
 RUN test -f /opt/google/chrome/product_logo_128.png \
     && mkdir -p /tmp/xdg-test /home/desktop/Desktop /home/desktop/.cache/gtk-3.0 \
@@ -82,26 +82,21 @@ RUN test -f /opt/google/chrome/product_logo_128.png \
                 PULSE_SERVER=unix:/tmp/xdg-test/pulse/native PULSE_COOKIE=/tmp/xdg-test/pulse/cookie; \
          rm -rf "$HOME/.cache/icon-theme.cache" "$HOME/.cache/gtk-3.0"; \
          find "$HOME/.cache" -maxdepth 2 -name "*icon*cache*" -delete 2>/dev/null; \
-         sudo -n mkdir -p /run/dbus /var/lib/dbus; \
-         sudo -n chown messagebus:messagebus /run/dbus; \
-         sudo -n dbus-uuidgen --ensure=/var/lib/dbus/machine-id; \
-         sudo -n dbus-daemon --system --fork || true; \
-         test -S /run/dbus/system_bus_socket || { echo "system dbus socket MISSING"; ls -la /run/dbus; exit 1; }; \
-         export DBUS_SYSTEM_BUS_ADDRESS="unix:path=/run/dbus/system_bus_socket"; \
+         dbus-daemon --session --fork --address="unix:path=/tmp/xdg-test/system_bus_socket"; \
+         test -S /tmp/xdg-test/system_bus_socket || { echo "fake system dbus socket MISSING"; exit 1; }; \
+         export DBUS_SYSTEM_BUS_ADDRESS="unix:path=/tmp/xdg-test/system_bus_socket"; \
          DBUS_SESSION_BUS_ADDRESS="$(dbus-daemon --session --fork --print-address)"; export DBUS_SESSION_BUS_ADDRESS; \
          mkdir -p /tmp/xdg-test/pulse; chmod 700 /tmp/xdg-test/pulse; \
          Xvfb :98 -screen 0 1280x800x24 -nolisten tcp & XVFB=$!; sleep 2; \
-         tint2 -c /usr/local/share/helo/tint2rc >/tmp/tint2-test.log 2>&1 & TINT=$!; \
-         bash -n /usr/local/bin/docker-entrypoint.sh && pulseaudio -n -F /usr/local/share/helo/pulse.pa --exit-idle-time=-1 \
+         setpriv --no-new-privs tint2 -c /usr/local/share/helo/tint2rc >/tmp/tint2-test.log 2>&1 & TINT=$!; \
+         bash -n /usr/local/bin/docker-entrypoint.sh && setpriv --no-new-privs pulseaudio -n -F /usr/local/share/helo/pulse.pa --exit-idle-time=-1 \
            --disallow-exit --daemonize=no --log-target=stderr >/tmp/pulse-test.log 2>&1 & PULSE=$!; \
          sleep 10; \
          kill -0 $TINT || { echo "tint2 DIED"; cat /tmp/tint2-test.log; exit 1; }; \
          kill -0 $PULSE || { echo "pulseaudio DIED"; cat /tmp/pulse-test.log; exit 1; }; \
          pactl info >/dev/null || { echo "pactl FAILED"; cat /tmp/pulse-test.log; exit 1; }; \
          pactl list short sinks | grep -q helo || { echo "null sink missing"; cat /tmp/pulse-test.log; exit 1; }; \
-         HASH="$(openssl passwd -6 1234)"; sudo -n usermod -p "$HASH" desktop; \
-         sudo -n python3 -c "import crypt,subprocess,sys; s=subprocess.check_output([\"getent\",\"shadow\",\"desktop\"]).decode().split(\":\")[1]; sys.exit(0 if crypt.crypt(\"1234\",s)==s else 1)" || { echo "weak sudo password FAILED"; exit 1; }; \
-         echo "smoke test OK: tint2+pulse alive 10s, system dbus, helo sink, weak sudo password"; \
+         echo "smoke test OK: tint2+pulse alive 10s, system dbus, helo sink, no-new-privs"; \
          kill $TINT $PULSE $XVFB 2>/dev/null; true' \
     && rm -rf /tmp/xdg-test /home/desktop/.cache
 

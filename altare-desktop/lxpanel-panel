@@ -1,0 +1,69 @@
+Global {
+  edge=bottom
+  allign=left
+  margin=0
+  widthtype=percent
+  width=100
+  heighttype=pixel
+  height=40
+  transparent=0
+  tintcolor=#1a1a2e
+  alpha=255
+  autohide=0
+  setdocktype=1
+  setpartialstrut=1
+  usefontcolor=1
+  fontcolor=#ffffff
+  fontsize=10
+  usefontsize=1
+  background=1
+  backgroundfile=
+  iconsize=28
+}
+Plugin {
+  type=launchbar
+  expand=0
+  padding=2
+  Config {
+    Button {
+      id=google-chrome.desktop
+    }
+    Button {
+      id=v2rayn.desktop
+    }
+    Button {
+      id=pcmanfm.desktop
+    }
+    Button {
+      id=xterm.desktop
+    }
+  }
+}
+Plugin {
+  type=taskbar
+  expand=1
+  padding=2
+  Config {
+    tooltips=1
+    iconsize=24
+    flatbuttons=0
+    maxwidth=180
+    spacing=2
+    group=0
+    ShowAllDesks=1
+    UseMouseWheel=0
+    UseUrgencyHint=1
+    FlatButton=0
+  }
+}
+Plugin {
+  type=dclock
+  expand=0
+  padding=4
+  Config {
+    ClockFmt=%H:%M
+    TooltipFmt=%A %x
+    BoldFont=0
+    IconOnly=0
+  }
+}

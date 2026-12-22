@@ -148,13 +148,13 @@ Security: the token gives full desktop control incl. command execution —
 treat it like a password, give it only to a trusted agent, never put it in
 a URL or commit it. Logs keep only time/type/result/code.
 Unsupported in container: camera, microphone, OS restart/shutdown.
-Audio output is a virtual PulseAudio null sink: Chrome plays into it and
+Audio output is a virtual PipeWire null sink: Chrome plays into it and
 `POST /v1/audio/record` {"seconds":10} returns mp3 base64 captured from
 its monitor (silence if nothing is playing; max 120s; nothing stored).
 `GET /v1/audio/status` shows the sink. The `desktop` user has
 passwordless sudo, and the desktop user's password is set to
 DESKTOP_PASSWORD (so v2rayN TUN's sudo prompt accepts it; this is your own container; anyone with the desktop
-password or API token effectively has root — protect both). Desktop has a tint2 taskbar (minimized windows restore from it)
+password or API token effectively has root — protect both). Desktop has a lxpanel taskbar (minimized windows restore from it)
 and icons launch directly.
 
 Idle connections: keepalive is on (x11vnc `-ping 15`, websockify
@@ -170,5 +170,5 @@ only hides to tray on close; here closing its window exits it
 ## Altare runtime limits (verified from logs)
 Altare runs this image as uid 1001 with `no_new_privileges`: sudo/root is
 impossible at runtime, so **v2rayN TUN mode cannot work on Altare** (it needs
-root). Use v2rayN SOCKS/system-proxy mode instead. PulseAudio runs user-mode
+root). Use v2rayN SOCKS/system-proxy mode instead. PipeWire runs user-mode
 with a user-mode D-Bus socket standing in for the system bus.

@@ -29,13 +29,8 @@ export PULSE_COOKIE="$XDG_RUNTIME_DIR/pulse/cookie"
 # "no new privileges flag prevents sudo"). v2rayN TUN mode therefore
 # cannot work on Altare; use system-proxy / SOCKS mode instead.
 echo "[desktop] NOTE: no root/sudo on Altare (no_new_privileges); v2rayN TUN unavailable, use SOCKS/system proxy"
-# Drop stale PulseAudio client/daemon config + cookie from the persistent
-# home: an old client.conf/cookie pointing at a dead server makes pactl
-# and Chrome fail with D-Bus/socket errors after redeploy.
-rm -rf "$HOME/.config/pulse" "$HOME/.pulse"
-# Purge stale icon-theme caches from the persistent home: tint2 segfaults
-# loading a corrupt/stale icon theme cache after redeploy ("Loading icon
-# theme cache..." then Segmentation fault on Altare).
+rm -rf "$HOME/.config/pulse" "$HOME/.pulse" "$HOME/.config/tint2"
+# Purge stale icon-theme caches from the persistent home.
 rm -rf "$HOME/.cache/icon-theme.cache" "$HOME/.cache/gtk-3.0" \
   "$HOME/.icons/.icon-theme.cache" 2>/dev/null || true
 find "$HOME/.cache" -maxdepth 2 -name '*icon*cache*' -delete 2>/dev/null || true
@@ -199,9 +194,10 @@ cat > "$HOME/.config/openbox/menu.xml" <<EOF
 </openbox_menu>
 EOF
 
-mkdir -p "$HOME/.config/tint2"
+mkdir -p "$HOME/.config/lxpanel/default/panels" "$HOME/.local/share/applications"
 # Shipped config wins over any stale copy in the persistent data folder.
-cp /usr/local/share/helo/tint2rc "$HOME/.config/tint2/tint2rc"
+cp /usr/local/share/helo/lxpanel-panel "$HOME/.config/lxpanel/default/panels/panel"
+cp "$HOME"/Desktop/*.desktop "$HOME/.local/share/applications/" 2>/dev/null || true
 
 PIDS=()
 cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; }
@@ -213,20 +209,13 @@ start_xvfb() {
 }
 start_openbox() { openbox & PIDS+=($!); }
 start_desktop_icons() { pcmanfm --desktop >/dev/null 2>&1 & PIDS+=($!); }
-start_taskbar() { tint2 >>/tmp/tint2.log 2>&1 & PIDS+=($!); }
+start_taskbar() { lxpanel --profile default >>/tmp/lxpanel.log 2>&1 & PIDS+=($!); }
 start_audio() {
-  # Virtual audio: PulseAudio null sink is the default output, so Chrome
-  # plays into it and the API can record from its monitor source.
-  # Minimal config only (stock config's udev/dbus modules kill the daemon
-  # in the container). Foreground + supervised with backoff; log to file.
-  mkdir -p "$XDG_RUNTIME_DIR/pulse"
-  chmod 700 "$XDG_RUNTIME_DIR/pulse" 2>/dev/null || true
-  rm -f "$XDG_RUNTIME_DIR/pulse/pid" "$XDG_RUNTIME_DIR/pulse/native"
-  pulseaudio -n -F /usr/local/share/helo/pulse.pa \
-    --exit-idle-time=-1 --disallow-exit --daemonize=no \
-    --log-target=stderr >>/tmp/pulse.log 2>&1 &
+  # PipeWire user-mode stack + null sink (see helo-audio.sh). No
+  # PulseAudio daemon, no system D-Bus, no root needed.
+  /usr/local/bin/helo-audio.sh >>/tmp/helo-audio.log 2>&1 &
   PIDS+=($!)
-  for i in 1 2 3 4 5; do pactl info >/dev/null 2>&1 && break; sleep 1; done
+  for i in 1 2 3 4 5 6 7 8 9 10; do pactl info >/dev/null 2>&1 && break; sleep 1; done
 }
 start_x11vnc() {
   # Multi-user: -shared lets several viewers connect at once to the same
@@ -252,18 +241,6 @@ sleep 2
 if command -v dbus-daemon >/dev/null 2>&1; then
   DBUS_SESSION_BUS_ADDRESS="$(dbus-daemon --session --fork --print-address 2>/dev/null || true)"
   [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && export DBUS_SESSION_BUS_ADDRESS
-  # PulseAudio probes the SYSTEM bus and dies without the socket, but we
-  # cannot create /run/dbus (no root on Altare). Run a second user-mode
-  # dbus-daemon on a runtime socket and point DBUS_SYSTEM_BUS_ADDRESS at
-  # it: clients probing the "system bus" get a working bus.
-  if dbus-daemon --session --fork \
-       --address="unix:path=$XDG_RUNTIME_DIR/system_bus_socket" 2>>/tmp/dbus-system.log; then
-    export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/system_bus_socket"
-    echo "[desktop] user-mode system D-Bus socket OK"
-  else
-    echo "[desktop] WARNING: could not start user-mode system D-Bus" >&2
-    tail -n 3 /tmp/dbus-system.log 2>/dev/null | sed 's/^/[dbus] /' >&2
-  fi
 fi
 echo "[desktop] Openbox + desktop icons (pcmanfm)"
 start_openbox
@@ -273,7 +250,7 @@ start_taskbar
 echo "[desktop] x11vnc localhost:5900 (password auth)"
 start_x11vnc
 sleep 1
-echo "[desktop] PulseAudio null sink (Chrome output capture via API)"
+echo "[desktop] PipeWire null sink (Chrome output capture via API)"
 start_audio
 echo "[desktop] Google Chrome"
 "$HOME/.local/bin/google-chrome" about:blank >/dev/null 2>&1 &
@@ -308,8 +285,8 @@ supervise() { # name check-command start-function
   delay="${RESTART_DELAY[$name]:-5}"
   echo "[desktop] $name died, restarting (backoff ${delay}s)"
   case "$name" in
-    tint2) tail -n 5 /tmp/tint2.log 2>/dev/null | sed 's/^/[tint2] /' ;;
-    PulseAudio) tail -n 5 /tmp/pulse.log 2>/dev/null | sed 's/^/[pulse] /' ;;
+    lxpanel) tail -n 5 /tmp/lxpanel.log 2>/dev/null | sed 's/^/[lxpanel] /' ;;
+    PipeWire) tail -n 5 /tmp/helo-audio.log 2>/dev/null | sed 's/^/[audio] /' ;;
   esac
   "$starter"
   RESTART_AT[$name]=$((now + delay))
@@ -324,8 +301,8 @@ while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
   fi
   supervise Openbox 'pgrep -x openbox' start_openbox
   supervise pcmanfm 'pgrep -x pcmanfm' start_desktop_icons
-  supervise tint2 'pgrep -x tint2' start_taskbar
-  supervise PulseAudio 'pactl info' start_audio
+  supervise lxpanel 'pgrep -x lxpanel' start_taskbar
+  supervise PipeWire 'pactl info' start_audio
   supervise x11vnc 'pgrep -x x11vnc' start_x11vnc
 done
 echo "[desktop] websockify/API exited" >&2

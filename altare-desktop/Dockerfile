@@ -14,8 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl wget gnupg tzdata \
       xvfb openbox x11vnc novnc websockify xterm dbus-x11 x11-utils \
       pcmanfm gvfs adwaita-icon-theme hicolor-icon-theme \
-      tint2 wmctrl xdotool scrot xclip tesseract-ocr python3 \
-      pulseaudio pulseaudio-utils ffmpeg sudo \
+      lxpanel wmctrl xdotool scrot xclip tesseract-ocr python3 \
+      pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg sudo \
       desktop-file-utils xdg-utils \
       fonts-noto-core fonts-dejavu-core fonts-liberation \
       fontconfig libfontconfig1 libfreetype6 \
@@ -60,45 +60,43 @@ RUN useradd -m -u 1001 -s /bin/bash desktop \
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY api.py /usr/local/bin/helo-api.py
-COPY tint2rc pulse.pa /usr/local/share/helo/
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+COPY lxpanel-panel /usr/local/share/helo/
+COPY helo-audio.sh smoke-test.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/helo-audio.sh /usr/local/bin/smoke-test.sh
 
-# Build-time smoke test simulating Altare conditions: stale/corrupt icon
-# cache in persistent home, no /run/dbus, uid1001 + no_new_privileges (Altare).
-# tint2 and PulseAudio must stay up 10s; system bus socket must appear.
+# Build-time smoke test simulating Altare (see smoke-test.sh).
 RUN test -f /opt/google/chrome/product_logo_128.png \
-    && mkdir -p /tmp/xdg-test /home/desktop/Desktop /home/desktop/.cache/gtk-3.0 \
-    && chmod 700 /tmp/xdg-test \
+    && mkdir -p /home/desktop/Desktop /home/desktop/.cache/gtk-3.0 \
     && printf 'GARBAGE-NOT-A-CACHE' > /home/desktop/.cache/icon-theme.cache \
     && printf 'GARBAGE' > /home/desktop/.cache/gtk-3.0/icon-cache \
-    && printf '[Desktop Entry]\nType=Application\nName=Chrome\nExec=true\nIcon=/opt/google/chrome/product_logo_128.png\n' > /home/desktop/Desktop/google-chrome.desktop \
-    && printf '[Desktop Entry]\nType=Application\nName=v2rayN\nExec=true\nIcon=/opt/v2rayN/v2rayN.png\n' > /home/desktop/Desktop/v2rayn.desktop \
-    && printf '[Desktop Entry]\nType=Application\nName=Files\nExec=true\nIcon=/usr/share/icons/hicolor/48x48/apps/pcmanfm.png\n' > /home/desktop/Desktop/pcmanfm.desktop \
-    && printf '[Desktop Entry]\nType=Application\nName=Terminal\nExec=true\nIcon=utilities-terminal\n' > /home/desktop/Desktop/xterm.desktop \
-    && chown -R desktop:desktop /tmp/xdg-test /home/desktop/Desktop /home/desktop/.cache \
+    && printf '[Desktop Entry]
+Type=Application
+Name=Chrome
+Exec=true
+Icon=/opt/google/chrome/product_logo_128.png
+' > /home/desktop/Desktop/google-chrome.desktop \
+    && printf '[Desktop Entry]
+Type=Application
+Name=v2rayN
+Exec=true
+Icon=/opt/v2rayN/v2rayN.png
+' > /home/desktop/Desktop/v2rayn.desktop \
+    && printf '[Desktop Entry]
+Type=Application
+Name=Files
+Exec=true
+Icon=system-file-manager
+' > /home/desktop/Desktop/pcmanfm.desktop \
+    && printf '[Desktop Entry]
+Type=Application
+Name=Terminal
+Exec=true
+Icon=utilities-terminal
+' > /home/desktop/Desktop/xterm.desktop \
+    && chown -R desktop:desktop /home/desktop \
     && rm -rf /run/dbus \
-    && su desktop -c ' \
-         export HOME=/home/desktop DISPLAY=:98 XDG_RUNTIME_DIR=/tmp/xdg-test \
-                PULSE_SERVER=unix:/tmp/xdg-test/pulse/native PULSE_COOKIE=/tmp/xdg-test/pulse/cookie; \
-         rm -rf "$HOME/.cache/icon-theme.cache" "$HOME/.cache/gtk-3.0"; \
-         find "$HOME/.cache" -maxdepth 2 -name "*icon*cache*" -delete 2>/dev/null; \
-         dbus-daemon --session --fork --address="unix:path=/tmp/xdg-test/system_bus_socket"; \
-         test -S /tmp/xdg-test/system_bus_socket || { echo "fake system dbus socket MISSING"; exit 1; }; \
-         export DBUS_SYSTEM_BUS_ADDRESS="unix:path=/tmp/xdg-test/system_bus_socket"; \
-         DBUS_SESSION_BUS_ADDRESS="$(dbus-daemon --session --fork --print-address)"; export DBUS_SESSION_BUS_ADDRESS; \
-         mkdir -p /tmp/xdg-test/pulse; chmod 700 /tmp/xdg-test/pulse; \
-         Xvfb :98 -screen 0 1280x800x24 -nolisten tcp & XVFB=$!; sleep 2; \
-         setpriv --no-new-privs tint2 -c /usr/local/share/helo/tint2rc >/tmp/tint2-test.log 2>&1 & TINT=$!; \
-         bash -n /usr/local/bin/docker-entrypoint.sh && setpriv --no-new-privs pulseaudio -n -F /usr/local/share/helo/pulse.pa --exit-idle-time=-1 \
-           --disallow-exit --daemonize=no --log-target=stderr >/tmp/pulse-test.log 2>&1 & PULSE=$!; \
-         sleep 10; \
-         kill -0 $TINT || { echo "tint2 DIED"; cat /tmp/tint2-test.log; exit 1; }; \
-         kill -0 $PULSE || { echo "pulseaudio DIED"; cat /tmp/pulse-test.log; exit 1; }; \
-         pactl info >/dev/null || { echo "pactl FAILED"; cat /tmp/pulse-test.log; exit 1; }; \
-         pactl list short sinks | grep -q helo || { echo "null sink missing"; cat /tmp/pulse-test.log; exit 1; }; \
-         echo "smoke test OK: tint2+pulse alive 10s, system dbus, helo sink, no-new-privs"; \
-         kill $TINT $PULSE $XVFB 2>/dev/null; true' \
-    && rm -rf /tmp/xdg-test /home/desktop/.cache
+    && su desktop -c '/usr/local/bin/smoke-test.sh' \
+    && rm -rf /home/desktop/.cache /home/desktop/Desktop/*.desktop
 
 USER desktop
 WORKDIR /home/desktop

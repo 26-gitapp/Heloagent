@@ -32,6 +32,13 @@ printf 'desktop:%s\n' "$DESKTOP_PASSWORD" | sudo -n chpasswd 2>/dev/null || true
 # home: an old client.conf/cookie pointing at a dead server makes pactl
 # and Chrome fail with D-Bus/socket errors after redeploy.
 rm -rf "$HOME/.config/pulse" "$HOME/.pulse"
+# Purge stale icon-theme caches from the persistent home: tint2 segfaults
+# loading a corrupt/stale icon theme cache after redeploy ("Loading icon
+# theme cache..." then Segmentation fault on Altare).
+rm -rf "$HOME/.cache/icon-theme.cache" "$HOME/.cache/gtk-3.0" \
+  "$HOME/.icons/.icon-theme.cache" 2>/dev/null || true
+find "$HOME/.cache" -maxdepth 2 -name '*icon*cache*' -delete 2>/dev/null || true
+echo "[desktop] uid=$(id -u) home=$(ls -ld "$HOME" 2>/dev/null | awk '{print $1, $3}') shm=$(df -h /dev/shm 2>/dev/null | awk 'NR==2{print $4}') runtime=$XDG_RUNTIME_DIR"
 
 # --- Launchers -------------------------------------------------------------
 # Chrome: persistent profile in the data folder; clear stale singleton locks
@@ -129,14 +136,20 @@ Categories=$5
 EOF
   chmod +x "$HOME/Desktop/$1.desktop"
 }
+CHROME_ICON=/opt/google/chrome/product_logo_128.png
+[ -f "$CHROME_ICON" ] || CHROME_ICON=google-chrome
+PCMANFM_ICON=/usr/share/icons/hicolor/48x48/apps/pcmanfm.png
+[ -f "$PCMANFM_ICON" ] || PCMANFM_ICON=system-file-manager
+XTERM_ICON=/usr/share/icons/hicolor/48x48/apps/xterm-color.png
+[ -f "$XTERM_ICON" ] || XTERM_ICON=utilities-terminal
 make_icon google-chrome "Google Chrome" "$HOME/.local/bin/google-chrome" \
-  "google-chrome" "Network;WebBrowser;"
+  "$CHROME_ICON" "Network;WebBrowser;"
 make_icon v2rayn "v2rayN" "$HOME/.local/bin/v2rayn" \
   "/opt/v2rayN/v2rayN.png" "Network;"
 make_icon pcmanfm "Files" "pcmanfm $HOME" \
-  "system-file-manager" "System;FileManager;"
+  "$PCMANFM_ICON" "System;FileManager;"
 make_icon xterm "Terminal" "xterm" \
-  "utilities-terminal" "System;TerminalEmulator;"
+  "$XTERM_ICON" "System;TerminalEmulator;"
 
 # pcmanfm desktop: double-click to open, dark background, icons visible.
 # quick_exec=1: launch desktop icons directly, no "executable script" prompt.
@@ -241,8 +254,21 @@ if command -v dbus-daemon >/dev/null 2>&1; then
   # Some apps also probe the system bus and log "Failed to connect to
   # system bus"; provide one if we can (passwordless sudo in container).
   if [ ! -S /run/dbus/system_bus_socket ]; then
-    sudo -n mkdir -p /run/dbus 2>/dev/null && \
-      sudo -n dbus-daemon --system --fork 2>/dev/null || true
+    # PulseAudio probes the system bus; without the socket it logs
+    # "Failed to connect to system bus" and dies on Altare. The earlier
+    # attempt failed silently: dbus-daemon --system needs a machine-id
+    # and /run/dbus owned by messagebus.
+    sudo -n mkdir -p /run/dbus /var/lib/dbus 2>/dev/null
+    sudo -n chown messagebus:messagebus /run/dbus 2>/dev/null
+    sudo -n dbus-uuidgen --ensure=/var/lib/dbus/machine-id 2>/dev/null
+    sudo -n dbus-daemon --system --fork 2>>/tmp/dbus-system.log || true
+  fi
+  if [ -S /run/dbus/system_bus_socket ]; then
+    export DBUS_SYSTEM_BUS_ADDRESS="unix:path=/run/dbus/system_bus_socket"
+    echo "[desktop] system D-Bus socket OK"
+  else
+    echo "[desktop] WARNING: system D-Bus socket missing; see /tmp/dbus-system.log" >&2
+    tail -n 3 /tmp/dbus-system.log 2>/dev/null | sed 's/^/[dbus] /' >&2
   fi
 fi
 echo "[desktop] Openbox + desktop icons (pcmanfm)"

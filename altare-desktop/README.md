@@ -89,7 +89,8 @@ Environment variables (**Settings → Variables**):
   same filesystem, but a fresh build container starts over.
 - `/dev/shm` in app containers is often small; Chrome is launched with
   `--disable-dev-shm-usage` to cope, at some performance cost.
-- No sound. Clipboard through noVNC is best-effort.
+- No audible sound in noVNC; Chrome output goes to a virtual sink
+  capturable via the API (Docker image). Clipboard is best-effort.
 - Files live in `vendor/home/` inside the app filesystem; they may not
   survive redeploys unless Altare keeps the app disk.
 - Persian/Arabic fonts: Noto core + DejaVu + Liberation are installed.
@@ -133,6 +134,11 @@ exec, settings, restart-desktop, logs. Destructive actions need
 Security: the token gives full desktop control incl. command execution —
 treat it like a password, give it only to a trusted agent, never put it in
 a URL or commit it. Logs keep only time/type/result/code.
-Unsupported in container: sound, camera, microphone, OS restart/shutdown,
-admin/sudo. Desktop has a tint2 taskbar (minimized windows restore from it)
+Unsupported in container: camera, microphone, OS restart/shutdown.
+Audio output is a virtual PulseAudio null sink: Chrome plays into it and
+`POST /v1/audio/record` {"seconds":10} returns mp3 base64 captured from
+its monitor (silence if nothing is playing; max 120s; nothing stored).
+`GET /v1/audio/status` shows the sink. The `desktop` user has
+passwordless sudo (this is your own container; anyone with the desktop
+password or API token effectively has root — protect both). Desktop has a tint2 taskbar (minimized windows restore from it)
 and icons launch directly.

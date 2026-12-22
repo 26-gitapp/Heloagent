@@ -180,6 +180,17 @@ start_xvfb() {
 start_openbox() { openbox & PIDS+=($!); }
 start_desktop_icons() { pcmanfm --desktop >/dev/null 2>&1 & PIDS+=($!); }
 start_taskbar() { tint2 >/dev/null 2>&1 & PIDS+=($!); }
+start_audio() {
+  # Virtual audio: PulseAudio null sink is the default output, so Chrome
+  # plays into it and the API can record from its monitor source.
+  pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 || true
+  for i in 1 2 3 4 5; do pactl info >/dev/null 2>&1 && break; sleep 1; done
+  pactl list short sinks 2>/dev/null | grep -q '^[^[:space:]]*[[:space:]]helo[[:space:]]' \
+    || pactl load-module module-null-sink sink_name=helo \
+         sink_properties=device.description=Helo >/dev/null 2>&1 || true
+  pactl set-default-sink helo >/dev/null 2>&1 || true
+  pactl set-default-source helo.monitor >/dev/null 2>&1 || true
+}
 start_x11vnc() {
   x11vnc -storepasswd "$DESKTOP_PASSWORD" /tmp/vncpass >/dev/null 2>&1
   chmod 600 /tmp/vncpass
@@ -203,6 +214,8 @@ start_taskbar
 echo "[desktop] x11vnc localhost:5900 (password auth)"
 start_x11vnc
 sleep 1
+echo "[desktop] PulseAudio null sink (Chrome output capture via API)"
+start_audio
 echo "[desktop] Google Chrome"
 "$HOME/.local/bin/google-chrome" about:blank >/dev/null 2>&1 &
 PIDS+=($!)
@@ -223,6 +236,7 @@ while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
   pgrep -x openbox >/dev/null || { echo "[desktop] Openbox died, restarting"; start_openbox; }
   pgrep -x pcmanfm >/dev/null || { echo "[desktop] pcmanfm died, restarting"; start_desktop_icons; }
   pgrep -x tint2 >/dev/null || { echo "[desktop] tint2 died, restarting"; start_taskbar; }
+  pactl info >/dev/null 2>&1 || { echo "[desktop] PulseAudio died, restarting"; start_audio; }
   pgrep -x x11vnc >/dev/null || { echo "[desktop] x11vnc died, restarting"; start_x11vnc; }
 done
 echo "[desktop] websockify exited" >&2

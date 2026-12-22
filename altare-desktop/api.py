@@ -175,6 +175,8 @@ def openapi():
         {"display_resolution": S, "confirm": B})}
     paths["/v1/system/restart-desktop"] = op("Restart desktop pieces (confirm)", "post", {"confirm": B})
     paths["/v1/logs"] = op("Operational log (time/type/result/code only)")
+    paths["/v1/audio/status"] = op("Audio sink status (virtual PulseAudio null sink)")
+    paths["/v1/audio/record"] = op("Record Chrome/desktop output audio, returns mp3 base64", "post", {"seconds": I})
     return {"openapi": "3.1.0",
             "info": {"title": "Helo Desktop API", "version": "1.0.0"},
             "servers": [{"url": "/"}],
@@ -204,6 +206,41 @@ def handle(method, path, query, body):
                 "disk": {"total": du.total, "free": du.free}, "memory": mem,
                 "network": {"addresses": ips.split()}, "display": "1280x800",
                 "api_enabled": bool(os.environ.get("API_TOKEN"))}
+    if path == "/v1/audio/status":
+        rc, sinks, _ = run(["pactl", "list", "short", "sinks"])
+        _, default, _ = run(["pactl", "get-default-sink"])
+        return {"pulseaudio": rc == 0, "default_sink": default.strip(),
+                "sinks": [l.split("\t")[1] for l in sinks.splitlines() if "\t" in l],
+                "monitor_source": "helo.monitor"}
+    if path == "/v1/audio/record":
+        seconds = max(1, min(int(body.get("seconds", 10)), 120))
+        raw = f"/tmp/helo-audio-{uuid.uuid4().hex}.wav"
+        mp3 = raw[:-4] + ".mp3"
+        try:
+            proc = subprocess.Popen(["parec", "--device=helo.monitor",
+                                     "--file-format=wav", raw],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    env={**os.environ, "DISPLAY": ":99"})
+            try:
+                proc.wait(timeout=seconds)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            if not Path(raw).exists() or Path(raw).stat().st_size < 1000:
+                raise ApiError(500, "audio capture failed (PulseAudio/null sink not running?)")
+            rc, _, err = run(["ffmpeg", "-y", "-v", "error", "-i", raw,
+                              "-codec:a", "libmp3lame", "-q:a", "4", mp3], timeout=60)
+            out = mp3 if rc == 0 and Path(mp3).exists() else raw
+            fmt = "mp3" if out == mp3 else "wav"
+            return {"format": fmt, "seconds": seconds,
+                    "audio_base64": base64.b64encode(Path(out).read_bytes()).decode()}
+        finally:
+            for f in (raw, mp3):
+                try: Path(f).unlink()
+                except Exception: pass
     if path == "/v1/logs":
         return {"log": list(OP_LOG)}
     if path == "/v1/screen/screenshot":
@@ -384,7 +421,7 @@ def handle(method, path, query, body):
         if method == "GET":
             _, out, _ = run(["xrandr"])
             cur = next((l.strip() for l in out.splitlines() if "*" in l), "")
-            return {"display": cur, "sound": "unsupported (no audio in container)",
+            return {"display": cur, "sound": "virtual PulseAudio null sink; capture via POST /v1/audio/record",
                     "camera": "unsupported/disabled", "microphone": "unsupported/disabled",
                     "network": "managed by Altare"}
         need_confirm(body)

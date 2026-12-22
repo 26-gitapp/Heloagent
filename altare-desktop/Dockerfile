@@ -15,6 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       xvfb openbox x11vnc novnc websockify xterm dbus-x11 x11-utils \
       pcmanfm gvfs adwaita-icon-theme hicolor-icon-theme \
       tint2 wmctrl xdotool scrot xclip tesseract-ocr python3 \
+      pulseaudio pulseaudio-utils ffmpeg sudo \
       desktop-file-utils xdg-utils \
       fonts-noto-core fonts-dejavu-core fonts-liberation \
       fontconfig libfontconfig1 libfreetype6 \
@@ -51,7 +52,11 @@ RUN curl -fsSL -o /tmp/v2rayN.deb \
 # Non-root desktop user.
 RUN useradd -m -u 1001 -s /bin/bash desktop \
     && mkdir -p /home/desktop/Desktop /home/desktop/.config/openbox \
-    && chown -R desktop:desktop /home/desktop
+    && chown -R desktop:desktop /home/desktop \
+    && echo 'desktop ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/desktop \
+    && chmod 440 /etc/sudoers.d/desktop \
+    && su desktop -c 'sudo -n true' \
+    && echo "passwordless sudo for desktop verified"
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY api.py /usr/local/bin/helo-api.py

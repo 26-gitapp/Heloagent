@@ -154,7 +154,7 @@ its monitor (silence if nothing is playing; max 120s; nothing stored).
 `GET /v1/audio/status` shows the sink. The `desktop` user has
 passwordless sudo, and the desktop user's password is set to
 DESKTOP_PASSWORD (so v2rayN TUN's sudo prompt accepts it; this is your own container; anyone with the desktop
-password or API token effectively has root — protect both). Desktop has a lxpanel taskbar (minimized windows restore from it)
+password or API token effectively has root — protect both). Desktop has a tint2 taskbar (minimized windows restore from it)
 and icons launch directly.
 
 Idle connections: keepalive is on (x11vnc `-ping 15`, websockify

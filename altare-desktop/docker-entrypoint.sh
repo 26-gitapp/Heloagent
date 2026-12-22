@@ -29,7 +29,7 @@ export PULSE_COOKIE="$XDG_RUNTIME_DIR/pulse/cookie"
 # "no new privileges flag prevents sudo"). v2rayN TUN mode therefore
 # cannot work on Altare; use system-proxy / SOCKS mode instead.
 echo "[desktop] NOTE: no root/sudo on Altare (no_new_privileges); v2rayN TUN unavailable, use SOCKS/system proxy"
-rm -rf "$HOME/.config/pulse" "$HOME/.pulse" "$HOME/.config/tint2"
+rm -rf "$HOME/.config/pulse" "$HOME/.pulse"
 # Purge stale icon-theme caches from the persistent home.
 rm -rf "$HOME/.cache/icon-theme.cache" "$HOME/.cache/gtk-3.0" \
   "$HOME/.icons/.icon-theme.cache" 2>/dev/null || true
@@ -134,8 +134,9 @@ EOF
 }
 CHROME_ICON=/opt/google/chrome/product_logo_128.png
 [ -f "$CHROME_ICON" ] || CHROME_ICON=google-chrome
-PCMANFM_ICON=/usr/share/icons/hicolor/48x48/apps/pcmanfm.png
-[ -f "$PCMANFM_ICON" ] || PCMANFM_ICON=system-file-manager
+PCMANFM_ICON=/usr/share/icons/hicolor/48x48/apps/system-file-manager.png
+[ -f "$PCMANFM_ICON" ] || PCMANFM_ICON=/usr/share/icons/hicolor/48x48/places/folder.png
+[ -f "$PCMANFM_ICON" ] || PCMANFM_ICON="$CHROME_ICON"
 XTERM_ICON=/usr/share/icons/hicolor/48x48/apps/xterm-color.png
 [ -f "$XTERM_ICON" ] || XTERM_ICON=utilities-terminal
 make_icon google-chrome "Google Chrome" "$HOME/.local/bin/google-chrome" \
@@ -194,10 +195,9 @@ cat > "$HOME/.config/openbox/menu.xml" <<EOF
 </openbox_menu>
 EOF
 
-mkdir -p "$HOME/.config/lxpanel/default/panels" "$HOME/.local/share/applications"
+mkdir -p "$HOME/.config/tint2"
 # Shipped config wins over any stale copy in the persistent data folder.
-cp /usr/local/share/helo/lxpanel-panel "$HOME/.config/lxpanel/default/panels/panel"
-cp "$HOME"/Desktop/*.desktop "$HOME/.local/share/applications/" 2>/dev/null || true
+cp /usr/local/share/helo/tint2rc "$HOME/.config/tint2/tint2rc"
 
 PIDS=()
 cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; }
@@ -209,7 +209,7 @@ start_xvfb() {
 }
 start_openbox() { openbox & PIDS+=($!); }
 start_desktop_icons() { pcmanfm --desktop >/dev/null 2>&1 & PIDS+=($!); }
-start_taskbar() { lxpanel --profile default >>/tmp/lxpanel.log 2>&1 & PIDS+=($!); }
+start_taskbar() { tint2 >>/tmp/tint2.log 2>&1 & PIDS+=($!); }
 start_audio() {
   # PipeWire user-mode stack + null sink (see helo-audio.sh). No
   # PulseAudio daemon, no system D-Bus, no root needed.
@@ -285,7 +285,7 @@ supervise() { # name check-command start-function
   delay="${RESTART_DELAY[$name]:-5}"
   echo "[desktop] $name died, restarting (backoff ${delay}s)"
   case "$name" in
-    lxpanel) tail -n 5 /tmp/lxpanel.log 2>/dev/null | sed 's/^/[lxpanel] /' ;;
+    tint2) tail -n 5 /tmp/tint2.log 2>/dev/null | sed 's/^/[tint2] /' ;;
     PipeWire) tail -n 5 /tmp/helo-audio.log 2>/dev/null | sed 's/^/[audio] /' ;;
   esac
   "$starter"
@@ -301,7 +301,7 @@ while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
   fi
   supervise Openbox 'pgrep -x openbox' start_openbox
   supervise pcmanfm 'pgrep -x pcmanfm' start_desktop_icons
-  supervise lxpanel 'pgrep -x lxpanel' start_taskbar
+  supervise tint2 'pgrep -x tint2' start_taskbar
   supervise PipeWire 'pactl info' start_audio
   supervise x11vnc 'pgrep -x x11vnc' start_x11vnc
 done

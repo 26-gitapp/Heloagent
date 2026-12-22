@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl wget gnupg tzdata \
       xvfb openbox x11vnc novnc websockify xterm dbus-x11 x11-utils \
       pcmanfm gvfs adwaita-icon-theme hicolor-icon-theme \
-      lxpanel wmctrl xdotool scrot xclip tesseract-ocr python3 \
+      tint2 wmctrl xdotool scrot xclip tesseract-ocr python3 \
       pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg sudo \
       desktop-file-utils xdg-utils \
       fonts-noto-core fonts-dejavu-core fonts-liberation \
@@ -26,7 +26,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 \
       libcups2t64 libdrm2 libgbm1 libpango-1.0-0 libcairo2 \
       libatspi2.0-0t64 libxkbcommon0 libxshmfence1 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/share/icons/Humanity /usr/share/icons/Humanity-Dark \
+       /usr/share/icons/ubuntu-mono-dark /usr/share/icons/ubuntu-mono-light \
+       /usr/share/icons/LoginIcons \
+    && (gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true)
 
 # Original Google Chrome (official .deb from Google).
 RUN curl -fsSL -o /tmp/google-chrome.deb \
@@ -60,7 +64,7 @@ RUN useradd -m -u 1001 -s /bin/bash desktop \
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY api.py /usr/local/bin/helo-api.py
-COPY lxpanel-panel /usr/local/share/helo/
+COPY tint2rc /usr/local/share/helo/
 COPY helo-audio.sh smoke-test.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh /usr/local/bin/helo-audio.sh /usr/local/bin/smoke-test.sh
 
@@ -69,30 +73,10 @@ RUN test -f /opt/google/chrome/product_logo_128.png \
     && mkdir -p /home/desktop/Desktop /home/desktop/.cache/gtk-3.0 \
     && printf 'GARBAGE-NOT-A-CACHE' > /home/desktop/.cache/icon-theme.cache \
     && printf 'GARBAGE' > /home/desktop/.cache/gtk-3.0/icon-cache \
-    && printf '[Desktop Entry]
-Type=Application
-Name=Chrome
-Exec=true
-Icon=/opt/google/chrome/product_logo_128.png
-' > /home/desktop/Desktop/google-chrome.desktop \
-    && printf '[Desktop Entry]
-Type=Application
-Name=v2rayN
-Exec=true
-Icon=/opt/v2rayN/v2rayN.png
-' > /home/desktop/Desktop/v2rayn.desktop \
-    && printf '[Desktop Entry]
-Type=Application
-Name=Files
-Exec=true
-Icon=system-file-manager
-' > /home/desktop/Desktop/pcmanfm.desktop \
-    && printf '[Desktop Entry]
-Type=Application
-Name=Terminal
-Exec=true
-Icon=utilities-terminal
-' > /home/desktop/Desktop/xterm.desktop \
+    && printf '[Desktop Entry]\nType=Application\nName=Chrome\nExec=true\nIcon=/opt/google/chrome/product_logo_128.png\n' > /home/desktop/Desktop/google-chrome.desktop \
+    && printf '[Desktop Entry]\nType=Application\nName=v2rayN\nExec=true\nIcon=/opt/v2rayN/v2rayN.png\n' > /home/desktop/Desktop/v2rayn.desktop \
+    && printf '[Desktop Entry]\nType=Application\nName=Files\nExec=true\nIcon=/opt/google/chrome/product_logo_128.png\n' > /home/desktop/Desktop/pcmanfm.desktop \
+    && printf '[Desktop Entry]\nType=Application\nName=Terminal\nExec=true\nIcon=/usr/share/icons/hicolor/48x48/apps/xterm-color.png\n' > /home/desktop/Desktop/xterm.desktop \
     && chown -R desktop:desktop /home/desktop \
     && rm -rf /run/dbus \
     && su desktop -c '/usr/local/bin/smoke-test.sh' \

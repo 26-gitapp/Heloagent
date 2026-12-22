@@ -78,7 +78,8 @@ pactl set-default-source helo.monitor 2>/dev/null || true
 # Silent driver stream: without wireplumber the null sink has no clock
 # driver, so helo.monitor produces no samples (parec empty). A silent
 # ffmpeg playback into helo keeps the sink running.
-ffmpeg -nostdin -loglevel error -re -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000 -f pulse helo >>/tmp/ffmpeg-silence.log 2>&1 & PIDS+=($!)
+ffmpeg -nostdin -loglevel error -y -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000 -t 2 /tmp/helo-silence.wav 2>/dev/null
+( while :; do paplay --device=helo /tmp/helo-silence.wav >>/tmp/paplay-silence.log 2>&1 || sleep 1; done ) & PIDS+=($!)
 echo "[audio] PipeWire up, default sink: $(pactl get-default-sink 2>/dev/null)"
 wait -n "${PIDS[@]}"
 echo "[audio] a PipeWire piece exited" >&2

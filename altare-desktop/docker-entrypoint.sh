@@ -27,7 +27,25 @@ export PULSE_COOKIE="$XDG_RUNTIME_DIR/pulse/cookie"
 # v2rayN TUN mode asks for a sudo password in the GUI despite passwordless
 # sudo. Give the desktop user a real password = DESKTOP_PASSWORD so that
 # prompt (and pkexec/polkit) accepts the same password as the desktop.
-printf 'desktop:%s\n' "$DESKTOP_PASSWORD" | sudo -n chpasswd 2>/dev/null || true
+# chpasswd goes through PAM and silently rejects weak passwords, which
+# left the TUN sudo prompt rejecting the desktop password. Set the hash
+# directly with usermod (bypasses PAM quality checks), log result, and
+# verify the shadow hash actually matches DESKTOP_PASSWORD.
+if HASH="$(openssl passwd -6 "$DESKTOP_PASSWORD" 2>/dev/null)" && \
+   sudo -n usermod -p "$HASH" desktop 2>/tmp/usermod.log; then
+  if sudo -n python3 -c '
+import crypt, os, subprocess, sys
+shadow = subprocess.check_output(["getent", "shadow", "desktop"]).decode().split(":")[1]
+sys.exit(0 if crypt.crypt(os.environ["DESKTOP_PASSWORD"], shadow) == shadow else 1)
+' 2>/dev/null; then
+    echo "[desktop] sudo password set (= DESKTOP_PASSWORD, verified)"
+  else
+    echo "[desktop] WARNING: sudo password set but verification failed" >&2
+  fi
+else
+  echo "[desktop] WARNING: could not set sudo password:" >&2
+  tail -n 3 /tmp/usermod.log 2>/dev/null | sed 's/^/[usermod] /' >&2
+fi
 # Drop stale PulseAudio client/daemon config + cookie from the persistent
 # home: an old client.conf/cookie pointing at a dead server makes pactl
 # and Chrome fail with D-Bus/socket errors after redeploy.

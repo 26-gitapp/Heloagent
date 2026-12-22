@@ -27,6 +27,15 @@ mkdir -p "$XDG_RUNTIME_DIR/pulse"
 chmod 700 "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/pulse" 2>/dev/null || true
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
 
+# PulseAudio's own CORE (separate from any module we load) still tries
+# D-Bus by default on startup -- "-n" only skips the default *script*,
+# not this. --enable-dbus=no is daemon.conf's enable-dbus key, overridable
+# on the command line exactly like --exit-idle-time below. The dead-socket
+# addresses are belt-and-suspenders in case anything still probes D-Bus
+# despite that flag -- fails fast instead of hanging on NoReply.
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
+export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
+
 # Single instance: if another helo-audio holds the lock, exit quietly.
 exec 9>"$XDG_RUNTIME_DIR/helo-audio.lock"
 if ! flock -n 9; then echo "[audio] already running, exiting"; exit 0; fi
@@ -49,7 +58,7 @@ trap cleanup EXIT INT TERM
 # default.pa, so nothing dbus/bluetooth/rtp/x11-bell related is ever
 # loaded -- there is no D-Bus dependency left to fail.
 cat > "$XDG_RUNTIME_DIR/helo-pulse.pa" <<EOF
-load-module module-native-protocol-unix socket=$XDG_RUNTIME_DIR/pulse/native
+load-module module-native-protocol-unix socket=$XDG_RUNTIME_DIR/pulse/native auth-anonymous=1
 load-module module-null-sink sink_name=helo sink_properties=device.description=Helo
 set-default-sink helo
 set-default-source helo.monitor
@@ -57,7 +66,7 @@ EOF
 
 : > /tmp/pulseaudio.log
 pulseaudio --daemonize=no -n -F "$XDG_RUNTIME_DIR/helo-pulse.pa" \
-  --exit-idle-time=-1 --disallow-exit=1 --use-pid-file=no \
+  --exit-idle-time=-1 --disallow-exit=1 --use-pid-file=no --enable-dbus=no \
   --log-target=file:/tmp/pulseaudio.log \
   >>/tmp/pulseaudio.log 2>&1 &
 PA_PID=$!

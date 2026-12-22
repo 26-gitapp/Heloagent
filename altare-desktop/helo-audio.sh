@@ -27,15 +27,32 @@ _bus_is_reachable() {
       p="${1#unix:path=}"; p="${p%%,*}"
       [ -S "$p" ]
       ;;
-    unix:abstract=*) [ -n "$1" ] ;;  # abstract sockets have no path to stat; trust it
+    unix:abstract=*) [ -n "$1" ] ;;
     *) return 1 ;;
   esac
 }
+# Socket existing is NOT enough: on Altare the inherited session bus
+# socket existed but never replied to this user (cross-user bus), and
+# PipeWire modules hung on NoReply until pipewire-pulse failed. Ping the
+# bus with a short timeout; only a bus that actually answers is used.
+_bus_answers() {
+  _bus_is_reachable "$1" || return 1
+  command -v dbus-send >/dev/null 2>&1 || return 0
+  timeout 3 dbus-send --bus="$1" --print-reply --reply-timeout=2000 \
+    --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+    org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1
+}
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
-if _bus_is_reachable "${DBUS_SESSION_BUS_ADDRESS:-}"; then
-  echo "[audio] using existing session bus: $DBUS_SESSION_BUS_ADDRESS" >&2
+if _bus_answers "${DBUS_SESSION_BUS_ADDRESS:-}"; then
+  echo "[audio] using responsive session bus: $DBUS_SESSION_BUS_ADDRESS" >&2
+elif command -v dbus-daemon >/dev/null 2>&1 && \
+     dbus-daemon --session --fork --address="unix:path=$XDG_RUNTIME_DIR/bus" 2>/dev/null; then
+  # Own bus as this same user (ubuntu/uid1001 on Altare): the fix for the
+  # cross-user NoReply death. Entrypoint normally already started it.
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+  echo "[audio] started own session bus: $DBUS_SESSION_BUS_ADDRESS" >&2
 else
-  echo "[audio] no reachable session bus, using dead-socket fast-fail" >&2
+  echo "[audio] no responsive session bus, using dead-socket fast-fail" >&2
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
 fi
 
@@ -53,36 +70,49 @@ rm -f "$XDG_RUNTIME_DIR/pulse/native" "$XDG_RUNTIME_DIR/pipewire-0" \
       "$XDG_RUNTIME_DIR/pipewire-0.lock" "$XDG_RUNTIME_DIR/pipewire-0-manager" \
       "$XDG_RUNTIME_DIR/pipewire-0-manager.lock"
 
-# Disable rtkit/dbus/portal/jack-dbus probing, and the access module's
-# flatpak-sandbox check, in pipewire + pipewire-pulse. These are all
-# optional desktop-session features this headless, single-tenant,
-# no-untrusted-client container doesn't need; "ifexists nofail" makes
-# each a safe no-op if a module isn't present, and — more importantly —
-# stops a module-access flatpak check that errors out in this container
-# (no /.flatpak-info) from silently refusing local clients like pactl,
-# which is the leading suspect for "pactl info" failing even once
-# pipewire itself is up.
-for d in pipewire pipewire-pulse; do
-  mkdir -p "$HOME/.config/$d/${d}.conf.d"
-  cat > "$HOME/.config/$d/${d}.conf.d/99-helo.conf" <<'EOF'
-context.modules = [
-    { name = libpipewire-module-rt
-      args = { nice.level = 0 rt.prio = 0 rtkit.enabled = false }
-      flags = [ ifexists nofail ]
-    }
-    { name = libpipewire-module-portal
-      flags = [ ifexists nofail ]
-    }
-    { name = libpipewire-module-jackdbus-detect
-      flags = [ ifexists nofail ]
-    }
-    { name = libpipewire-module-access
-      args = { access.allowed = [ * ] }
-      flags = [ ifexists nofail ]
-    }
-]
-EOF
-done
+# Strip the desktop-session modules that die/refuse clients here
+# (rt/rtkit, portal, jackdbus-detect, access/flatpak check). A conf.d
+# fragment only APPENDS to context.modules, it cannot remove stock
+# modules -- that is why the previous 99-helo.conf still left portal/
+# jackdbus/access loaded and erroring on Altare. So write a full user
+# config derived from the stock one with those module blocks removed.
+python3 - <<'PYEOF'
+import os, pathlib, re
+home = pathlib.Path(os.environ["HOME"])
+drop = ("libpipewire-module-rt", "libpipewire-module-portal",
+        "libpipewire-module-jackdbus-detect", "libpipewire-module-access")
+for name in ("pipewire", "pipewire-pulse"):
+    src = pathlib.Path(f"/usr/share/pipewire/{name}.conf")
+    if not src.exists():
+        continue
+    text = src.read_text()
+    out, i = [], 0
+    # Remove each { name = libpipewire-module-X ... } block (brace-aware).
+    while True:
+        m = re.search(r"\{\s*name\s*=\s*(libpipewire-module-[\w-]+)", text[i:])
+        if not m:
+            out.append(text[i:]); break
+        start = i + m.start()
+        depth, j = 0, start
+        while j < len(text):
+            if text[j] == "{": depth += 1
+            elif text[j] == "}":
+                depth -= 1
+                if depth == 0: break
+            j += 1
+        if m.group(1) in drop:
+            out.append(text[i:start])
+            out.append(f"# helo: removed {m.group(1)} (dies/refuses clients on Altare)\n")
+        else:
+            out.append(text[i:j + 1])
+        i = j + 1
+    dst = home / ".config" / name / f"{name}.conf"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text("".join(out))
+    # Remove the old append-only fragment so it cannot re-add them.
+    frag = home / ".config" / name / f"{name}.conf.d" / "99-helo.conf"
+    frag.unlink(missing_ok=True)
+PYEOF
 
 PIDS=()
 cleanup() {

@@ -229,3 +229,12 @@ with a user-mode D-Bus socket standing in for the system bus.
 - Audio is PipeWire + pipewire-pulse only (no wireplumber, no D-Bus
   probing, rtkit disabled); null sink `helo`, API records `helo.monitor`.
 - Supervisor caps restarts (6) and logs once instead of looping.
+
+## Audio / user model (Altare)
+
+The desktop runs as user **ubuntu (uid 1001)** — the uid Altare forces
+and the account its session D-Bus belongs to — with `HOME=/home/desktop`
+(Data folder unchanged). It starts its own responsive session bus in the
+runtime dir and strips PipeWire's rt/portal/jackdbus/access modules via a
+full user config (conf.d fragments cannot remove stock modules). First
+boot after this change may start with a clean Chrome/v2rayN profile.

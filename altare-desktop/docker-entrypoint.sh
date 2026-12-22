@@ -9,14 +9,14 @@ if [ -z "${DESKTOP_PASSWORD:-}" ]; then
   exit 1
 fi
 
-# Best-effort: sync the Linux "desktop" account password to DESKTOP_PASSWORD.
+# Best-effort: sync the Linux "ubuntu" account password to DESKTOP_PASSWORD.
 # The image bakes a placeholder password at build time (Dockerfile) because
 # only the runtime value is known. This only succeeds where sudo/root is
 # actually usable (e.g. a plain `docker run`); on Altare the container runs
 # as uid 1001 with no_new_privileges, so sudo is unavailable and this is a
 # harmless no-op there. Either way nothing remote reaches this account: the
 # only exposed gates are the VNC password and the API Bearer token below.
-echo "desktop:$DESKTOP_PASSWORD" | sudo -n chpasswd 2>/dev/null \
+echo "ubuntu:$DESKTOP_PASSWORD" | sudo -n chpasswd 2>/dev/null \
   && echo "[desktop] Linux account password synced to DESKTOP_PASSWORD" \
   || echo "[desktop] NOTE: no sudo at runtime (expected on Altare); Linux account password stays at its build-time placeholder (irrelevant: nothing remote logs into it)"
 
@@ -249,9 +249,20 @@ start_x11vnc() {
 echo "[desktop] Xvfb :99 1280x800"
 start_xvfb
 sleep 2
+# Own session bus, as this same user (ubuntu/uid1001), at a known path in
+# the fresh runtime dir. Do NOT inherit Altare's bus: it belongs to a
+# different account context and never replies to this desktop, which is
+# what killed PipeWire (rt/portal/jackdbus NoReply) on Altare.
+export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
 if command -v dbus-daemon >/dev/null 2>&1; then
-  DBUS_SESSION_BUS_ADDRESS="$(dbus-daemon --session --fork --print-address 2>/dev/null || true)"
-  [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && export DBUS_SESSION_BUS_ADDRESS
+  rm -f "$XDG_RUNTIME_DIR/bus"
+  if dbus-daemon --session --fork --address="unix:path=$XDG_RUNTIME_DIR/bus" 2>/tmp/dbus.log; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    echo "[desktop] session D-Bus (own, user=$(id -un) uid=$(id -u)): $DBUS_SESSION_BUS_ADDRESS"
+  else
+    echo "[desktop] WARNING: own session D-Bus failed; audio will use dead-socket fast-fail" >&2
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
+  fi
 fi
 echo "[desktop] Openbox + desktop icons (pcmanfm)"
 start_openbox

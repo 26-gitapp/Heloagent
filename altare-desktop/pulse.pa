@@ -1,9 +1,0 @@
-# Helo Desktop minimal PulseAudio config.
-# The stock Ubuntu config loads udev/console-kit/dbus modules that fail in
-# the container and the daemon dies (restart loop on Altare). Load only
-# what we need: native unix protocol + a null sink as default output, so
-# Chrome plays into it and the API records from helo.monitor.
-load-module module-native-protocol-unix auth-anonymous=1
-load-module module-null-sink sink_name=helo sink_properties=device.description=Helo
-set-default-sink helo
-set-default-source helo.monitor

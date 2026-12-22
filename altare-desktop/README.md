@@ -162,4 +162,6 @@ timeout), so an idle noVNC session should stay connected. If it still
 drops after a long idle, that is the hosting platform's proxy timeout —
 reconnecting restores the same desktop session, nothing is lost.
 Taskbar: left-click a task button to restore/minimize (including
-minimized windows), right-click to close the window.
+minimized windows), right-click to close the window. v2rayN normally
+only hides to tray on close; here closing its window exits it
+(relaunch from its icon).

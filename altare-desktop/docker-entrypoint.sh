@@ -14,12 +14,20 @@ export TZ="${TZ:-America/Los_Angeles}"
 export HOME="${HOME:-/home/desktop}"
 export DISPLAY=":99"
 mkdir -p "$HOME/Desktop" "$HOME/.config/openbox" "$HOME/.config/pcmanfm/default" \
-  "$HOME/.config/libfm" "$HOME/.local/bin" "$HOME/.local/share" /tmp/xdg-runtime
-chmod 700 /tmp/xdg-runtime 2>/dev/null || true
-export XDG_RUNTIME_DIR=/tmp/xdg-runtime
+  "$HOME/.config/libfm" "$HOME/.local/bin" "$HOME/.local/share"
+# Fresh private runtime dir every start: a stale /tmp/xdg-runtime from a
+# previous container/user breaks PulseAudio and D-Bus on Altare.
+XDG_RUNTIME_DIR="$(mktemp -d /tmp/xdg-runtime.XXXXXX)"
+chmod 700 "$XDG_RUNTIME_DIR"
+export XDG_RUNTIME_DIR
 mkdir -p "$XDG_RUNTIME_DIR/pulse"
-chmod 700 "$XDG_RUNTIME_DIR/pulse" 2>/dev/null || true
+chmod 700 "$XDG_RUNTIME_DIR/pulse"
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+export PULSE_COOKIE="$XDG_RUNTIME_DIR/pulse/cookie"
+# Drop stale PulseAudio client/daemon config + cookie from the persistent
+# home: an old client.conf/cookie pointing at a dead server makes pactl
+# and Chrome fail with D-Bus/socket errors after redeploy.
+rm -rf "$HOME/.config/pulse" "$HOME/.pulse"
 
 # --- Launchers -------------------------------------------------------------
 # Chrome: persistent profile in the data folder; clear stale singleton locks
@@ -58,7 +66,48 @@ if [ ! -x "$APP/v2rayN" ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$WANT" ]; then
   echo "$WANT" > "$STAMP"
 fi
 cd "$APP" || exit 1
-exec "$APP/v2rayN" "$@"
+# v2rayN intercepts window-close and only minimizes/hides (no tray here,
+# so right-click-close on the taskbar never exits it). Force
+# Hide2TrayWhenClose=true so close hides the window, then the watcher
+# below notices the window left the taskbar and exits the process.
+# Normal minimize keeps the window in the taskbar list, so it is safe.
+mkdir -p "$APP/guiConfigs"
+python3 - "$APP/guiConfigs/guiNConfig.json" <<'PYEOF'
+import json, os, sys
+path = sys.argv[1]
+try:
+    with open(path) as f: cfg = json.load(f)
+    if not isinstance(cfg, dict): cfg = {}
+except Exception:
+    cfg = {}
+ui = cfg.get("UiItem")
+if not isinstance(ui, dict): ui = cfg["UiItem"] = {}
+ui["Hide2TrayWhenClose"] = True
+ui["AutoHideStartup"] = False
+tmp = path + ".tmp"
+with open(tmp, "w") as f: json.dump(cfg, f, indent=2)
+os.replace(tmp, path)
+PYEOF
+"$APP/v2rayN" "$@" &
+PID=$!
+seen=0; missing=0
+while kill -0 "$PID" 2>/dev/null; do
+  if wmctrl -lp 2>/dev/null | awk -v p="$PID" '$3==p{f=1} END{exit !f}'; then
+    seen=1; missing=0
+  elif [ "$seen" = 1 ]; then
+    missing=$((missing+1))
+    if [ "$missing" -ge 3 ]; then
+      echo "[v2rayN] window closed, exiting"
+      kill -TERM "$PID" 2>/dev/null
+      sleep 2
+      kill -KILL "$PID" 2>/dev/null
+      break
+    fi
+  fi
+  sleep 1
+done
+wait "$PID" 2>/dev/null
+exit $?
 EOF
 chmod +x "$HOME/.local/bin/google-chrome" "$HOME/.local/bin/v2rayn"
 export PATH="$HOME/.local/bin:$PATH"
@@ -157,7 +206,7 @@ start_audio() {
   rm -f "$XDG_RUNTIME_DIR/pulse/pid" "$XDG_RUNTIME_DIR/pulse/native"
   pulseaudio -n -F /usr/local/share/helo/pulse.pa \
     --exit-idle-time=-1 --disallow-exit --daemonize=no \
-    >>/tmp/pulse.log 2>&1 &
+    --log-target=stderr >>/tmp/pulse.log 2>&1 &
   PIDS+=($!)
   for i in 1 2 3 4 5; do pactl info >/dev/null 2>&1 && break; sleep 1; done
 }
@@ -185,6 +234,12 @@ sleep 2
 if command -v dbus-daemon >/dev/null 2>&1; then
   DBUS_SESSION_BUS_ADDRESS="$(dbus-daemon --session --fork --print-address 2>/dev/null || true)"
   [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && export DBUS_SESSION_BUS_ADDRESS
+  # Some apps also probe the system bus and log "Failed to connect to
+  # system bus"; provide one if we can (passwordless sudo in container).
+  if [ ! -S /run/dbus/system_bus_socket ]; then
+    sudo -n mkdir -p /run/dbus 2>/dev/null && \
+      sudo -n dbus-daemon --system --fork 2>/dev/null || true
+  fi
 fi
 echo "[desktop] Openbox + desktop icons (pcmanfm)"
 start_openbox

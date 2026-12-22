@@ -74,12 +74,12 @@ RUN mkdir -p /tmp/xdg-test /home/desktop/Desktop \
        done \
     && chown -R desktop:desktop /tmp/xdg-test /home/desktop/Desktop \
     && su desktop -c ' \
-         export HOME=/home/desktop DISPLAY=:98 XDG_RUNTIME_DIR=/tmp/xdg-test \
+         mkdir -p /home/desktop/.config/pulse; echo 'default-server = unix:/nonexistent' > /home/desktop/.config/pulse/client.conf; rm -rf /home/desktop/.config/pulse /home/desktop/.pulse; export HOME=/home/desktop DISPLAY=:98 XDG_RUNTIME_DIR=/tmp/xdg-test \
                 PULSE_SERVER=unix:/tmp/xdg-test/pulse/native; \
          mkdir -p /tmp/xdg-test/pulse; \
          Xvfb :98 -screen 0 1280x800x24 -nolisten tcp & XVFB=$!; sleep 2; \
          tint2 -c /usr/local/share/helo/tint2rc >/tmp/tint2-test.log 2>&1 & TINT=$!; \
-         pulseaudio -n -F /usr/local/share/helo/pulse.pa --exit-idle-time=-1 \
+         bash -n /usr/local/bin/docker-entrypoint.sh && pulseaudio -n -F /usr/local/share/helo/pulse.pa --exit-idle-time=-1 \
            --disallow-exit --daemonize=no >/tmp/pulse-test.log 2>&1 & PULSE=$!; \
          sleep 5; \
          kill -0 $TINT || { echo "tint2 DIED"; cat /tmp/tint2-test.log; exit 1; }; \

@@ -6,10 +6,8 @@
 set -u
 export HOME=/home/desktop DISPLAY=:98
 XDG_RUNTIME_DIR="$(mktemp -d /tmp/xdg-test.XXXXXX)"; chmod 700 "$XDG_RUNTIME_DIR"
-export XDG_RUNTIME_DIR PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR"
+export XDG_RUNTIME_DIR
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
-export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
-export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
 mkdir -p "$HOME/.config/tint2" "$HOME/Desktop" "$HOME/.cache/gtk-3.0"
 cp /usr/local/share/helo/tint2rc "$HOME/.config/tint2/tint2rc"
 printf 'GARBAGE' > "$HOME/.cache/icon-theme.cache"
@@ -26,12 +24,12 @@ for cycle in 1 2; do
   setpriv --no-new-privs /usr/local/bin/helo-audio.sh >/tmp/audio-test.log 2>&1 & AUDIO=$!
   sleep 15
   kill -0 $PANEL 2>/dev/null || { echo "cycle$cycle tint2 DIED"; cat /tmp/tint2-test.log; fail=11; }
-  kill -0 $AUDIO 2>/dev/null || { echo "cycle$cycle audio DIED"; cat /tmp/audio-test.log /tmp/pipewire*.log 2>/dev/null; fail=12; }
+  kill -0 $AUDIO 2>/dev/null || { echo "cycle$cycle audio DIED"; cat /tmp/audio-test.log /tmp/pulseaudio*.log 2>/dev/null; fail=12; }
   pactl info >/dev/null 2>&1 || { echo "cycle$cycle pactl FAILED"; cat /tmp/audio-test.log; fail=13; }
   pactl list short sinks 2>/dev/null | grep -qw helo || { echo "cycle$cycle sink missing"; pactl list short sinks; fail=14; }
   note "cycle$cycle panel+audio alive, sink ok fail=$fail"
   kill $PANEL $AUDIO 2>/dev/null; sleep 2
-  pkill -x pipewire-pulse 2>/dev/null; pkill -x pipewire 2>/dev/null; sleep 1
+  pkill -x pulseaudio 2>/dev/null; sleep 1
 done
 if [ $fail = 0 ]; then
   setpriv --no-new-privs /usr/local/bin/helo-audio.sh >/tmp/audio-test.log 2>&1 & AUDIO=$!
@@ -42,6 +40,6 @@ if [ $fail = 0 ]; then
   [ "$sz" -gt 1000 ] || echo "WARN parec silence capture empty (monitor may only flow during playback)"
   kill $AUDIO 2>/dev/null
 fi
-[ $fail = 0 ] && echo "smoke OK: tint2(TC)+PipeWire 2 cycles, helo sink, parec, no-dbus, no-new-privs"
+[ $fail = 0 ] && echo "smoke OK: tint2(TC)+PulseAudio 2 cycles, helo sink, parec, no-dbus, no-new-privs"
 kill $XT $OB $XVFB 2>/dev/null
 exit $fail

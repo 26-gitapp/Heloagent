@@ -75,7 +75,7 @@ Environment variables (**Settings → Variables**):
 `DESKTOP_PASSWORD`. Note: VNC authentication uses only the first
 8 characters of the password.
 
-This path now runs the same desktop (taskbar, desktop icons, PipeWire
+This path now runs the same desktop (taskbar, desktop icons, PulseAudio
 audio) and the same REST API as the Docker image, with one exception:
 **v2rayN is Docker-image only** here — `install.sh` on this path only
 fetches Chrome, so `/v1/apps/launch {"app":"v2rayn"}` correctly
@@ -105,7 +105,7 @@ Taskbar: left-click a task to restore/minimize, right-click closes it.
 ## Limitations
 
 - Install downloads ~600 MB–1 GB (Chrome, .deb closure — now also
-  including pcmanfm, tint2, PipeWire, wmctrl/xdotool/scrot/xclip/tesseract
+  including pcmanfm, tint2, PulseAudio, wmctrl/xdotool/scrot/xclip/tesseract
   so the taskbar, desktop icons, audio, and REST API all work on this path
   too) and `vendor/` is roughly 1.5–2.5 GB on disk. First deploy/build can take
   several minutes; if Altare's build step times out, re-deploy —
@@ -187,7 +187,8 @@ need the API reachable only over a private tailnet instead of the public
 Altare URL, that needs a different hosting setup (a box you run yourself
 with Tailscale installed), not this Altare-hosted image.
 Unsupported in container: camera, microphone, OS restart/shutdown.
-Audio output is a virtual PipeWire null sink: Chrome plays into it and
+Audio output is a virtual PulseAudio null sink (no PipeWire, no D-Bus
+dependency at all): Chrome plays into it and
 `POST /v1/audio/record` {"seconds":10} returns mp3 base64 captured from
 its monitor (silence if nothing is playing; max 120s; nothing stored).
 `GET /v1/audio/status` shows the sink. The `desktop` user has passwordless
@@ -217,8 +218,9 @@ only hides to tray on close; here closing its window exits it
 ## Altare runtime limits (verified from logs)
 Altare runs this image as uid 1001 with `no_new_privileges`: sudo/root is
 impossible at runtime, so **v2rayN TUN mode cannot work on Altare** (it needs
-root). Use v2rayN SOCKS/system-proxy mode instead. PipeWire runs user-mode
-with a user-mode D-Bus socket standing in for the system bus.
+root). Use v2rayN SOCKS/system-proxy mode instead. Audio runs as plain
+PulseAudio and no longer touches D-Bus in any way (see the audio note
+below for why).
 
 
 ## Taskbar / audio notes (2026-12-22)
@@ -226,6 +228,8 @@ with a user-mode D-Bus socket standing in for the system bus.
   no task icons): launcher/icon-cache paths segfault tint2 on Altare.
   Launch apps from desktop icons. Left-click task = restore/minimize,
   right-click task = close window.
-- Audio is PipeWire + pipewire-pulse only (no wireplumber, no D-Bus
-  probing, rtkit disabled); null sink `helo`, API records `helo.monitor`.
+- Audio is plain PulseAudio only (no PipeWire, no D-Bus dependency at
+  all — D-Bus on this host could not be made to work reliably even with
+  our own private, same-user session bus, so audio no longer depends on
+  it at all); null sink `helo`, API records `helo.monitor`.
 - Supervisor caps restarts (6) and logs once instead of looping.

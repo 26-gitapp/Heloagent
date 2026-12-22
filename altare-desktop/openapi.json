@@ -785,7 +785,7 @@
     },
     "/v1/audio/status": {
       "get": {
-        "summary": "Audio sink status (virtual PipeWire null sink)",
+        "summary": "Audio sink status (virtual PulseAudio null sink)",
         "responses": {
           "200": {
             "description": "ok"

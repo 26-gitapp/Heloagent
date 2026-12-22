@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Altare desktop runtime (GitHub-repo / Python-runtime path, no Dockerfile):
 # Xvfb + Openbox + pcmanfm desktop icons + tint2 taskbar + x11vnc + noVNC +
-# PipeWire audio + the REST API on $PORT. Mirrors docker-entrypoint.sh so
+# PulseAudio null-sink audio + the REST API on $PORT. Mirrors docker-entrypoint.sh so
 # this path and the Docker image behave the same way.
 # Requires DESKTOP_PASSWORD in the environment. No default password.
 set -uo pipefail
@@ -139,8 +139,8 @@ start_openbox() { openbox & PIDS+=($!); }
 start_desktop_icons() { pcmanfm --desktop >/dev/null 2>&1 & PIDS+=($!); }
 start_taskbar() { tint2 >>/tmp/tint2.log 2>&1 & PIDS+=($!); }
 start_audio() {
-  # Same PipeWire user-mode null-sink stack as the Docker image: no
-  # wireplumber, no system D-Bus, no root needed.
+  # Same plain-PulseAudio null-sink stack as the Docker image: no
+  # PipeWire, no D-Bus at all, no root needed.
   "$ROOT/helo-audio.sh" >>/tmp/helo-audio.log 2>&1 &
   PIDS+=($!)
   for i in 1 2 3 4 5 6 7 8 9 10; do pactl info >/dev/null 2>&1 && break; sleep 1; done
@@ -173,7 +173,7 @@ start_taskbar
 echo "[start] x11vnc localhost:5900 (password auth; view-only if DESKTOP_VIEW_PASSWORD set)"
 start_x11vnc
 sleep 1
-echo "[start] PipeWire null sink (Chrome output capture via API)"
+echo "[start] PulseAudio null sink (Chrome output capture via API)"
 start_audio
 echo "[start] Google Chrome"
 "$HOME/.local/bin/google-chrome" about:blank >/dev/null 2>&1 &
@@ -215,7 +215,7 @@ supervise() { # name check-command start-function
   echo "[start] $name died, restarting (backoff ${delay}s)"
   case "$name" in
     tint2) tail -n 5 /tmp/tint2.log 2>/dev/null | sed 's/^/[tint2] /' ;;
-    PipeWire) tail -n 80 /tmp/helo-audio.log 2>/dev/null | sed 's/^/[audio] /' ;;
+    Audio) tail -n 80 /tmp/helo-audio.log 2>/dev/null | sed 's/^/[audio] /' ;;
   esac
   "$starter"
   RESTART_AT[$name]=$((now + delay))
@@ -231,7 +231,7 @@ while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
   supervise Openbox 'pgrep -x openbox' start_openbox
   supervise pcmanfm 'pgrep -x pcmanfm' start_desktop_icons
   supervise tint2 'pgrep -x tint2' start_taskbar
-  supervise PipeWire 'pactl info' start_audio
+  supervise Audio 'pactl info' start_audio
   supervise x11vnc 'pgrep -x x11vnc' start_x11vnc
 done
 echo "[start] websockify/API exited" >&2

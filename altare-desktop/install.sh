@@ -49,7 +49,7 @@ apt-get "${APT_OPTS[@]}" update -qq
 PKGS=(
   xvfb x11-xkb-utils xkb-data openbox x11vnc novnc xterm dbus dbus-x11
   pcmanfm gvfs tint2 wmctrl xdotool scrot xclip tesseract-ocr tesseract-ocr-eng
-  pipewire pipewire-pulse pulseaudio-utils ffmpeg
+  pulseaudio pulseaudio-utils ffmpeg
   adwaita-icon-theme hicolor-icon-theme desktop-file-utils xdg-utils
   fonts-noto-core fonts-dejavu-core fonts-liberation fontconfig
   libnss3 libnspr4 libatk1.0-0t64 libatk1.0-0 libatk-bridge2.0-0t64

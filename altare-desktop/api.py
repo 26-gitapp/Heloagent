@@ -218,7 +218,7 @@ def openapi():
         {"display_resolution": S, "confirm": B})}
     paths["/v1/system/restart-desktop"] = op("Restart desktop pieces (confirm)", "post", {"confirm": B})
     paths["/v1/logs"] = op("Operational log (time/type/result/code only)")
-    paths["/v1/audio/status"] = op("Audio sink status (virtual PipeWire null sink)")
+    paths["/v1/audio/status"] = op("Audio sink status (virtual PulseAudio null sink)")
     paths["/v1/audio/record"] = op("Record Chrome/desktop output audio, returns mp3 base64", "post", {"seconds": I})
     return {"openapi": "3.1.0",
             "info": {"title": "Helo Desktop API", "version": "1.0.0"},
@@ -329,7 +329,7 @@ def handle(method, path, query, body):
                 except subprocess.TimeoutExpired:
                     proc.kill()
             if not Path(raw).exists() or Path(raw).stat().st_size < 1000:
-                raise ApiError(500, "audio capture failed (PipeWire/null sink not running?)")
+                raise ApiError(500, "audio capture failed (PulseAudio/null sink not running?)")
             rc, _, err = run(["ffmpeg", "-y", "-v", "error", "-f", "s16le",
                               "-ar", "48000", "-ac", "2", "-i", raw,
                               "-codec:a", "libmp3lame", "-q:a", "4", mp3], timeout=60)
@@ -527,7 +527,7 @@ def handle(method, path, query, body):
         if method == "GET":
             _, out, _ = run(["xrandr"])
             cur = next((l.strip() for l in out.splitlines() if "*" in l), "")
-            return {"display": cur, "sound": "virtual PipeWire null sink; capture via POST /v1/audio/record",
+            return {"display": cur, "sound": "virtual PulseAudio null sink; capture via POST /v1/audio/record",
                     "camera": "unsupported/disabled", "microphone": "unsupported/disabled",
                     "network": "managed by Altare"}
         need_confirm(body)

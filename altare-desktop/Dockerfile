@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       xvfb openbox x11vnc novnc websockify xterm dbus-x11 x11-utils \
       pcmanfm gvfs adwaita-icon-theme hicolor-icon-theme \
       tint2 wmctrl xdotool scrot xclip tesseract-ocr python3 \
-      pipewire pipewire-pulse pulseaudio-utils ffmpeg sudo \
+      pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg sudo \
       desktop-file-utils xdg-utils \
       fonts-noto-core fonts-dejavu-core fonts-liberation \
       fontconfig libfontconfig1 libfreetype6 \

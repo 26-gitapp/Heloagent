@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Helo audio: PipeWire user-mode, NO wireplumber (not needed for one
-# null sink; it probes D-Bus and dies on Altare), no system D-Bus, no root.
+# Helo audio: PipeWire user-mode + wireplumber (session manager gives
+# the null sink a clock driver; without it parec gets no samples).
+# D-Bus addresses point at a dead socket so probing fails fast on
+# Altare instead of hanging on NoReply. No root.
 # pipewire + pipewire-pulse; null sink "helo" default output, API records
 # helo.monitor via parec.
 set -u
@@ -54,6 +56,7 @@ trap cleanup EXIT INT TERM
 
 pipewire >>/tmp/pipewire.log 2>&1 & PIDS+=($!)
 for i in $(seq 1 20); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep 0.5; done
+wireplumber >>/tmp/wireplumber.log 2>&1 & PIDS+=($!)
 pipewire-pulse >>/tmp/pipewire-pulse.log 2>&1 & PIDS+=($!)
 
 ok=0
@@ -73,6 +76,7 @@ for i in $(seq 1 20); do
   pactl list short sinks 2>/dev/null | grep -qw helo && break
   sleep 0.5
 done
+pactl suspend-sink helo 0 2>/dev/null || true
 pactl set-default-sink helo 2>/dev/null || true
 pactl set-default-source helo.monitor 2>/dev/null || true
 # Silent driver stream: without wireplumber the null sink has no clock

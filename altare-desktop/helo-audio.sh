@@ -1,22 +1,62 @@
 #!/usr/bin/env bash
-# Helo audio: PipeWire user-mode stack (no system D-Bus, no root).
-# pipewire + wireplumber + pipewire-pulse; a null sink "helo" is the
-# default output so Chrome plays into it and the API records helo.monitor
-# via parec (PulseAudio client protocol served by pipewire-pulse).
+# Helo audio: PipeWire user-mode, NO wireplumber (not needed for one
+# null sink; it probes D-Bus and dies on Altare), no system D-Bus, no root.
+# pipewire + pipewire-pulse; null sink "helo" default output, API records
+# helo.monitor via parec.
 set -u
 : "${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR required}"
 mkdir -p "$XDG_RUNTIME_DIR/pulse"
 chmod 700 "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/pulse" 2>/dev/null || true
 export PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR"
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+# D-Bus on Altare is absent/dead; probing it kills pieces. Point both
+# buses at a nonexistent socket so clients fail fast instead of hanging
+# on NoReply, and disable rtkit in config below.
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
+export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
+
+# Single instance: if another helo-audio holds the lock, exit quietly.
+exec 9>"$XDG_RUNTIME_DIR/helo-audio.lock"
+if ! flock -n 9; then echo "[audio] already running, exiting"; exit 0; fi
+
+# Clean stale pieces/sockets from a previous cycle (pulse socket
+# "Address already in use" on restart).
+pkill -x pipewire-pulse 2>/dev/null || true
+pkill -x wireplumber 2>/dev/null || true
+pkill -x pipewire 2>/dev/null || true
+sleep 1
+rm -f "$XDG_RUNTIME_DIR/pulse/native" "$XDG_RUNTIME_DIR/pipewire-0" \
+      "$XDG_RUNTIME_DIR/pipewire-0.lock" "$XDG_RUNTIME_DIR/pipewire-0-manager" \
+      "$XDG_RUNTIME_DIR/pipewire-0-manager.lock"
+
+# Disable rtkit/dbus probing in pipewire + pipewire-pulse.
+for d in pipewire pipewire-pulse; do
+  mkdir -p "$HOME/.config/$d/${d}.conf.d"
+  cat > "$HOME/.config/$d/${d}.conf.d/99-helo.conf" <<'EOF'
+context.properties = {
+    core.daemon = true
+}
+context.modules = [
+    { name = libpipewire-module-rt
+      args = { nice.level = 0 rt.prio = 0 rtkit.enabled = false }
+      flags = [ ifexists nofail ]
+    }
+]
+EOF
+done
 
 PIDS=()
-cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; }
+cleanup() {
+  kill "${PIDS[@]}" 2>/dev/null || true
+  sleep 1
+  kill -9 "${PIDS[@]}" 2>/dev/null || true
+  rm -f "$XDG_RUNTIME_DIR/pulse/native" "$XDG_RUNTIME_DIR/pipewire-0" \
+        "$XDG_RUNTIME_DIR/pipewire-0.lock"
+}
 trap cleanup EXIT INT TERM
 
 pipewire >>/tmp/pipewire.log 2>&1 & PIDS+=($!)
 for i in $(seq 1 20); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep 0.5; done
-wireplumber >>/tmp/wireplumber.log 2>&1 & PIDS+=($!)
 pipewire-pulse >>/tmp/pipewire-pulse.log 2>&1 & PIDS+=($!)
 
 ok=0
@@ -26,7 +66,7 @@ for i in $(seq 1 30); do
 done
 if [ "$ok" != 1 ]; then
   echo "[audio] pipewire-pulse did not come up" >&2
-  tail -n 5 /tmp/pipewire.log /tmp/wireplumber.log /tmp/pipewire-pulse.log >&2 2>/dev/null
+  tail -n 5 /tmp/pipewire.log /tmp/pipewire-pulse.log >&2 2>/dev/null
   exit 1
 fi
 if ! pactl list short sinks 2>/dev/null | grep -qw helo; then

@@ -1,27 +1,21 @@
 # Helo Desktop taskbar (tint2).
 # NOTE: no systray (S) and no battery (B) items: in the container there is
 # no tray host / upower / battery, and those items segfault tint2, which
-# caused a restart loop on Altare. Keep panel_items = LTC only.
+# caused a restart loop on Altare. Launcher (L) also segfaults in the
+# icon-cache path on Altare: panel_items = TC only (desktop icons launch
+# apps) and task_icon = 0, so tint2 never touches the icon cache.
 panel_monitor = 1
 panel_position = bottom center horizontal
 panel_size = 100% 40
 panel_margin = 0 0
 panel_padding = 6 4 6
 panel_background_id = 1
-panel_items = LTC
-launcher_padding = 4 4 4
-launcher_background_id = 0
-launcher_icon_size = 28
-launcher_icon_theme = hicolor
-launcher_item_app = /home/desktop/Desktop/google-chrome.desktop
-launcher_item_app = /home/desktop/Desktop/v2rayn.desktop
-launcher_item_app = /home/desktop/Desktop/pcmanfm.desktop
-launcher_item_app = /home/desktop/Desktop/xterm.desktop
+panel_items = TC
 taskbar_mode = single_desktop
 taskbar_padding = 4 4 4
 taskbar_background_id = 0
 task_text = 1
-task_icon = 1
+task_icon = 0
 task_centered = 0
 task_maximum_size = 180 35
 task_padding = 6 4

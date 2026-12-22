@@ -271,15 +271,22 @@ PIDS+=($API_PID)
 # Supervision: restart desktop pieces if they die, with exponential
 # backoff (5s -> 60s cap) so a crashing piece cannot flood the logs.
 # Exit if websockify or the API dies.
-declare -A RESTART_AT=() RESTART_DELAY=()
+declare -A RESTART_AT=() RESTART_DELAY=() FAIL_COUNT=() GAVE_UP=()
 supervise() { # name check-command start-function
   local name="$1" check="$2" starter="$3" now delay
   if eval "$check" >/dev/null 2>&1; then
-    RESTART_DELAY[$name]=5
+    RESTART_DELAY[$name]=5; FAIL_COUNT[$name]=0
     return 0
   fi
+  if [ "${GAVE_UP[$name]:-0}" = 1 ]; then return 0; fi
   now=$(date +%s)
   if [ "$now" -lt "${RESTART_AT[$name]:-0}" ]; then
+    return 0
+  fi
+  FAIL_COUNT[$name]=$(( ${FAIL_COUNT[$name]:-0} + 1 ))
+  if [ "${FAIL_COUNT[$name]}" -gt 6 ]; then
+    echo "[desktop] $name keeps dying; giving up (logged once, no restart loop)"
+    GAVE_UP[$name]=1
     return 0
   fi
   delay="${RESTART_DELAY[$name]:-5}"

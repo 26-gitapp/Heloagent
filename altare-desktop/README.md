@@ -172,3 +172,13 @@ Altare runs this image as uid 1001 with `no_new_privileges`: sudo/root is
 impossible at runtime, so **v2rayN TUN mode cannot work on Altare** (it needs
 root). Use v2rayN SOCKS/system-proxy mode instead. PipeWire runs user-mode
 with a user-mode D-Bus socket standing in for the system bus.
+
+
+## Taskbar / audio notes (2026-12-22)
+- Taskbar is tint2 with `panel_items = TC` (taskbar+clock, no launcher,
+  no task icons): launcher/icon-cache paths segfault tint2 on Altare.
+  Launch apps from desktop icons. Left-click task = restore/minimize,
+  right-click task = close window.
+- Audio is PipeWire + pipewire-pulse only (no wireplumber, no D-Bus
+  probing, rtkit disabled); null sink `helo`, API records `helo.monitor`.
+- Supervisor caps restarts (6) and logs once instead of looping.

@@ -53,22 +53,14 @@ RUN curl -fsSL -o /tmp/v2rayN.deb \
     && test -x /opt/v2rayN/bin/sing_box/sing-box \
     && echo "v2rayN ${V2RAYN_VERSION} installed"
 
-# Non-root desktop user: "ubuntu" at uid 1001, the uid Altare forces at
-# runtime and the user its session D-Bus runs as. Running the whole
-# desktop (Chrome, v2rayN, PipeWire) as that same user removes the
-# cross-user D-Bus mismatch that killed audio on Altare (bus owned by
-# ubuntu, desktop as uid1001 "desktop", NoReply -> PipeWire died).
-# HOME stays /home/desktop so the Altare Data folder setting is unchanged;
-# existing files there are re-owned by uid 1001 either way (clean profile
-# on first boot after this change is expected/accepted).
-RUN (userdel -r ubuntu 2>/dev/null || true) \
-    && useradd -M -u 1001 -d /home/desktop -s /bin/bash ubuntu \
+# Non-root desktop user.
+RUN useradd -m -u 1001 -s /bin/bash desktop \
     && mkdir -p /home/desktop/Desktop /home/desktop/.config/openbox \
-    && chown -R ubuntu:ubuntu /home/desktop \
-    && echo 'ubuntu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ubuntu \
-    && chmod 440 /etc/sudoers.d/ubuntu \
-    && su ubuntu -c 'sudo -n true' \
-    && echo 'ubuntu:testpass' | chpasswd && passwd -S ubuntu | grep -q ' P ' && echo "passwordless sudo + ubuntu password verified"
+    && chown -R desktop:desktop /home/desktop \
+    && echo 'desktop ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/desktop \
+    && chmod 440 /etc/sudoers.d/desktop \
+    && su desktop -c 'sudo -n true' \
+    && echo 'desktop:testpass' | chpasswd && passwd -S desktop | grep -q ' P ' && echo "passwordless sudo + desktop password verified"
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY api.py /usr/local/bin/helo-api.py
@@ -85,12 +77,12 @@ RUN test -f /opt/google/chrome/product_logo_128.png \
     && printf '[Desktop Entry]\nType=Application\nName=v2rayN\nExec=true\nIcon=/opt/v2rayN/v2rayN.png\n' > /home/desktop/Desktop/v2rayn.desktop \
     && printf '[Desktop Entry]\nType=Application\nName=Files\nExec=true\nIcon=/opt/google/chrome/product_logo_128.png\n' > /home/desktop/Desktop/pcmanfm.desktop \
     && printf '[Desktop Entry]\nType=Application\nName=Terminal\nExec=true\nIcon=/usr/share/icons/hicolor/48x48/apps/xterm-color.png\n' > /home/desktop/Desktop/xterm.desktop \
-    && chown -R ubuntu:ubuntu /home/desktop \
+    && chown -R desktop:desktop /home/desktop \
     && rm -rf /run/dbus \
-    && su ubuntu -c '/usr/local/bin/smoke-test.sh' \
+    && su desktop -c '/usr/local/bin/smoke-test.sh' \
     && rm -rf /home/desktop/.cache /home/desktop/Desktop/*.desktop
 
-USER ubuntu
+USER desktop
 WORKDIR /home/desktop
 EXPOSE 6080
 

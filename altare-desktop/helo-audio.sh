@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Helo audio: PipeWire user-mode, no wireplumber (dies on Altare dbus;
 # silent paplay loop below drives the null sink clock).
-# Uses a real session D-Bus address when one is already reachable; falls
-# back to a dead socket (fails fast instead of hanging on NoReply) only
-# when none is. No root.
+# Runs its own private session D-Bus daemon as this user (a bus started
+# by a different OS user can't authenticate us — see below); falls back
+# to a dead socket (fails fast instead of hanging on NoReply) only if
+# that private bus itself fails to start. No root.
 # pipewire + pipewire-pulse; null sink "helo" default output, API records
 # helo.monitor via parec.
 set -u
@@ -12,47 +13,40 @@ mkdir -p "$XDG_RUNTIME_DIR/pulse"
 chmod 700 "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/pulse" 2>/dev/null || true
 export PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR"
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
-# Prefer a REAL, already-reachable session bus if one exists (e.g. the
-# dbus-daemon docker-entrypoint.sh/start.sh starts before this script
-# runs) over a synthetic dead socket — a previous version of this script
-# always clobbered DBUS_SESSION_BUS_ADDRESS with the dead-socket trick
-# below, which broke audio even on hosts where a working bus was right
-# there. Only fall back to "fail fast on a nonexistent socket" (instead of
-# hanging on NoReply) when no session bus is actually reachable. There is
-# no real system bus either way, so that one always points at the dead
-# socket.
-_bus_is_reachable() {
-  case "$1" in
-    unix:path=*)
-      p="${1#unix:path=}"; p="${p%%,*}"
-      [ -S "$p" ]
-      ;;
-    unix:abstract=*) [ -n "$1" ] ;;
-    *) return 1 ;;
-  esac
-}
-# Socket existing is NOT enough: on Altare the inherited session bus
-# socket existed but never replied to this user (cross-user bus), and
-# PipeWire modules hung on NoReply until pipewire-pulse failed. Ping the
-# bus with a short timeout; only a bus that actually answers is used.
-_bus_answers() {
-  _bus_is_reachable "$1" || return 1
-  command -v dbus-send >/dev/null 2>&1 || return 0
-  timeout 3 dbus-send --bus="$1" --print-reply --reply-timeout=2000 \
-    --dest=org.freedesktop.DBus /org/freedesktop/DBus \
-    org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1
-}
+# A session bus only authenticates clients running as the SAME OS user
+# that started it (D-Bus EXTERNAL auth checks the connecting UID). On this
+# host the only session bus already running belongs to a different user
+# (e.g. "ubuntu") than the one this script runs as ("desktop") — so
+# connecting to it stalls on auth ("Did not receive a reply"), it is
+# never usable here, and reusing "any existing bus" (a previous version
+# of this script did exactly that) was the real bug. Fix: always run our
+# OWN private session bus as this user, reused across helo-audio.sh
+# restarts (checked via a pid file) so we don't leak one dbus-daemon per
+# restart. There is no real system bus either way, so that one always
+# points at the dead socket (fails fast instead of hanging on NoReply).
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
-if _bus_answers "${DBUS_SESSION_BUS_ADDRESS:-}"; then
-  echo "[audio] using responsive session bus: $DBUS_SESSION_BUS_ADDRESS" >&2
-elif command -v dbus-daemon >/dev/null 2>&1 && \
-     dbus-daemon --session --fork --address="unix:path=$XDG_RUNTIME_DIR/bus" 2>/dev/null; then
-  # Own bus as this same user (ubuntu/uid1001 on Altare): the fix for the
-  # cross-user NoReply death. Entrypoint normally already started it.
-  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-  echo "[audio] started own session bus: $DBUS_SESSION_BUS_ADDRESS" >&2
+DBUS_PID_FILE="$XDG_RUNTIME_DIR/helo-dbus.pid"
+DBUS_ADDR_FILE="$XDG_RUNTIME_DIR/helo-dbus.address"
+_own_bus_alive() {
+  [ -s "$DBUS_PID_FILE" ] && [ -s "$DBUS_ADDR_FILE" ] || return 1
+  kill -0 "$(cat "$DBUS_PID_FILE" 2>/dev/null)" 2>/dev/null
+}
+if _own_bus_alive; then
+  DBUS_SESSION_BUS_ADDRESS="$(cat "$DBUS_ADDR_FILE")"
+  echo "[audio] reusing our private session bus (pid $(cat "$DBUS_PID_FILE")): $DBUS_SESSION_BUS_ADDRESS" >&2
 else
-  echo "[audio] no responsive session bus, using dead-socket fast-fail" >&2
+  echo "[audio] starting a private session bus for this user (desktop)" >&2
+  dbus-daemon --session --fork --print-address=1 --print-pid=3 \
+    3>"$DBUS_PID_FILE" >"$DBUS_ADDR_FILE" 2>/tmp/helo-dbus.log
+  for i in $(seq 1 20); do [ -s "$DBUS_ADDR_FILE" ] && break; sleep 0.2; done
+  DBUS_SESSION_BUS_ADDRESS="$(cat "$DBUS_ADDR_FILE" 2>/dev/null)"
+fi
+if [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then
+  export DBUS_SESSION_BUS_ADDRESS
+else
+  echo "[audio] private session bus failed to start; falling back to dead-socket fast-fail" >&2
+  echo "[audio] ---- helo-dbus.log ----" >&2
+  tail -n 20 /tmp/helo-dbus.log >&2 2>/dev/null
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
 fi
 
@@ -70,49 +64,36 @@ rm -f "$XDG_RUNTIME_DIR/pulse/native" "$XDG_RUNTIME_DIR/pipewire-0" \
       "$XDG_RUNTIME_DIR/pipewire-0.lock" "$XDG_RUNTIME_DIR/pipewire-0-manager" \
       "$XDG_RUNTIME_DIR/pipewire-0-manager.lock"
 
-# Strip the desktop-session modules that die/refuse clients here
-# (rt/rtkit, portal, jackdbus-detect, access/flatpak check). A conf.d
-# fragment only APPENDS to context.modules, it cannot remove stock
-# modules -- that is why the previous 99-helo.conf still left portal/
-# jackdbus/access loaded and erroring on Altare. So write a full user
-# config derived from the stock one with those module blocks removed.
-python3 - <<'PYEOF'
-import os, pathlib, re
-home = pathlib.Path(os.environ["HOME"])
-drop = ("libpipewire-module-rt", "libpipewire-module-portal",
-        "libpipewire-module-jackdbus-detect", "libpipewire-module-access")
-for name in ("pipewire", "pipewire-pulse"):
-    src = pathlib.Path(f"/usr/share/pipewire/{name}.conf")
-    if not src.exists():
-        continue
-    text = src.read_text()
-    out, i = [], 0
-    # Remove each { name = libpipewire-module-X ... } block (brace-aware).
-    while True:
-        m = re.search(r"\{\s*name\s*=\s*(libpipewire-module-[\w-]+)", text[i:])
-        if not m:
-            out.append(text[i:]); break
-        start = i + m.start()
-        depth, j = 0, start
-        while j < len(text):
-            if text[j] == "{": depth += 1
-            elif text[j] == "}":
-                depth -= 1
-                if depth == 0: break
-            j += 1
-        if m.group(1) in drop:
-            out.append(text[i:start])
-            out.append(f"# helo: removed {m.group(1)} (dies/refuses clients on Altare)\n")
-        else:
-            out.append(text[i:j + 1])
-        i = j + 1
-    dst = home / ".config" / name / f"{name}.conf"
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_text("".join(out))
-    # Remove the old append-only fragment so it cannot re-add them.
-    frag = home / ".config" / name / f"{name}.conf.d" / "99-helo.conf"
-    frag.unlink(missing_ok=True)
-PYEOF
+# Disable rtkit/dbus/portal/jack-dbus probing, and the access module's
+# flatpak-sandbox check, in pipewire + pipewire-pulse. These are all
+# optional desktop-session features this headless, single-tenant,
+# no-untrusted-client container doesn't need; "ifexists nofail" makes
+# each a safe no-op if a module isn't present, and — more importantly —
+# stops a module-access flatpak check that errors out in this container
+# (no /.flatpak-info) from silently refusing local clients like pactl,
+# which is the leading suspect for "pactl info" failing even once
+# pipewire itself is up.
+for d in pipewire pipewire-pulse; do
+  mkdir -p "$HOME/.config/$d/${d}.conf.d"
+  cat > "$HOME/.config/$d/${d}.conf.d/99-helo.conf" <<'EOF'
+context.modules = [
+    { name = libpipewire-module-rt
+      args = { nice.level = 0 rt.prio = 0 rtkit.enabled = false }
+      flags = [ ifexists nofail ]
+    }
+    { name = libpipewire-module-portal
+      flags = [ ifexists nofail ]
+    }
+    { name = libpipewire-module-jackdbus-detect
+      flags = [ ifexists nofail ]
+    }
+    { name = libpipewire-module-access
+      args = { access.allowed = [ * ] }
+      flags = [ ifexists nofail ]
+    }
+]
+EOF
+done
 
 PIDS=()
 cleanup() {

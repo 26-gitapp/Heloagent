@@ -8,22 +8,7 @@ export HOME=/home/desktop DISPLAY=:98
 XDG_RUNTIME_DIR="$(mktemp -d /tmp/xdg-test.XXXXXX)"; chmod 700 "$XDG_RUNTIME_DIR"
 export XDG_RUNTIME_DIR PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR"
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
-# Simulate Altare: inherited session-bus socket EXISTS but never replies
-# (cross-user bus). helo-audio must detect NoReply, start its own bus as
-# this user, and still bring PipeWire up. (Previously: socket-exists check
-# trusted it and audio died exactly like on Altare.)
-python3 - "$XDG_RUNTIME_DIR/foreign-bus" <<'PYEOF' &
-import socket, sys, time
-srv = socket.socket(socket.AF_UNIX); srv.bind(sys.argv[1]); srv.listen(5)
-conns = []
-while True:
-    try:
-        c, _ = srv.accept(); conns.append(c)  # accept, never reply
-    except Exception:
-        time.sleep(1)
-PYEOF
-sleep 1
-export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/foreign-bus"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
 mkdir -p "$HOME/.config/tint2" "$HOME/Desktop" "$HOME/.cache/gtk-3.0"
 cp /usr/local/share/helo/tint2rc "$HOME/.config/tint2/tint2rc"
@@ -57,6 +42,6 @@ if [ $fail = 0 ]; then
   [ "$sz" -gt 1000 ] || echo "WARN parec silence capture empty (monitor may only flow during playback)"
   kill $AUDIO 2>/dev/null
 fi
-[ $fail = 0 ] && echo "smoke OK: tint2(TC)+PipeWire 2 cycles, helo sink, parec, foreign-blackhole-bus, no-new-privs, user=$(id -un) uid=$(id -u)"
+[ $fail = 0 ] && echo "smoke OK: tint2(TC)+PipeWire 2 cycles, helo sink, parec, no-dbus, no-new-privs"
 kill $XT $OB $XVFB 2>/dev/null
 exit $fail

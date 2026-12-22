@@ -155,3 +155,11 @@ its monitor (silence if nothing is playing; max 120s; nothing stored).
 passwordless sudo (this is your own container; anyone with the desktop
 password or API token effectively has root — protect both). Desktop has a tint2 taskbar (minimized windows restore from it)
 and icons launch directly.
+
+Idle connections: keepalive is on (x11vnc `-ping 15`, websockify
+heartbeat when supported, TCP keepalive in the API proxy, no idle
+timeout), so an idle noVNC session should stay connected. If it still
+drops after a long idle, that is the hosting platform's proxy timeout —
+reconnecting restores the same desktop session, nothing is lost.
+Taskbar: left-click a task button to restore/minimize (including
+minimized windows), right-click to close the window.

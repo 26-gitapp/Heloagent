@@ -587,8 +587,17 @@ class Handler(BaseHTTPRequestHandler):
                 head += f"{k}: {v}\r\n"
         head += f"Host: {VNC_UPSTREAM[0]}:{VNC_UPSTREAM[1]}\r\nContent-Length: {len(body)}\r\n\r\n"
         upstream.sendall(head.encode() + body)
-        self.connection.settimeout(120)
-        upstream.settimeout(120)
+        # No idle timeout: a 120s timeout here dropped idle noVNC sessions.
+        # TCP keepalive instead, so dead peers are still detected.
+        for sock in (self.connection, upstream):
+            sock.settimeout(None)
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4)
+            except Exception:
+                pass
         def pump(src, dst):
             try:
                 while True:

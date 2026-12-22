@@ -173,8 +173,9 @@ start_x11vnc() {
     printf '%s\n' "$DESKTOP_PASSWORD" > /tmp/vncpass
   fi
   chmod 600 /tmp/vncpass
+  # -ping 15: 1x1 framebuffer update every 15s keeps idle connections alive.
   x11vnc -display :99 -passwdfile rm:/tmp/vncpass -localhost -forever \
-    -shared -noxdamage -quiet &
+    -shared -noxdamage -ping 15 -quiet &
   PIDS+=($!)
 }
 
@@ -200,7 +201,10 @@ echo "[desktop] Google Chrome"
 PIDS+=($!)
 
 echo "[desktop] noVNC upstream 127.0.0.1:6081, API+proxy on 0.0.0.0:$PORT"
-websockify --web /usr/share/novnc 127.0.0.1:6081 localhost:5900 &
+WS_OPTS=""
+websockify --help 2>&1 | grep -q -- '--heartbeat' && WS_OPTS="--heartbeat=25"
+# shellcheck disable=SC2086
+websockify $WS_OPTS --web /usr/share/novnc 127.0.0.1:6081 localhost:5900 &
 WS_PID=$!
 PIDS+=($WS_PID)
 sleep 1

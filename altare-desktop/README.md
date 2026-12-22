@@ -1,0 +1,67 @@
+# Altare Desktop — Chrome + Firefox in your browser
+
+A lightweight Linux desktop (Xvfb + Openbox) with **original Google Chrome**
+and **original Mozilla Firefox**, served through noVNC. Built for Altare
+App Hosting from GitHub (no Dockerfile): `install.sh` downloads .debs and
+the official Chrome/Firefox builds and extracts them under `vendor/`
+(no root needed); `start.sh` runs the desktop and serves noVNC on `$PORT`.
+
+Right-click the desktop for the menu: Google Chrome, Mozilla Firefox,
+Terminal. Chrome autostarts.
+
+## Altare console settings (exact)
+
+Create the app: **Apps → New app → GitHub repository** →
+`26-gitapp/Heloagent`, then set:
+
+| Field | Value |
+|---|---|
+| Root directory | `altare-desktop` |
+| Runtime | Python (any 3.x) |
+| Install command | `pip install -r requirements.txt && bash install.sh` |
+| Build command | *(leave empty)* |
+| Start command | `bash start.sh` |
+| Size | at least 2 GB RAM (4 GB recommended), 1+ CPU |
+
+Environment variables (**Settings → Variables**):
+
+| Variable | Value |
+|---|---|
+| `DESKTOP_PASSWORD` | **required** — a strong password you choose; the desktop refuses to start without it |
+| `TZ` | `America/Los_Angeles` |
+
+`PORT` is set by Altare automatically. Open the app's
+`https://<name>.go.altare.global` address, click **Connect**, and enter
+`DESKTOP_PASSWORD`. Note: VNC authentication uses only the first
+8 characters of the password.
+
+## Security
+
+- The desktop is reachable from the public internet at the app URL.
+  The only gate is `DESKTOP_PASSWORD` — use a long random one and never
+  commit it to this repo (it is read from the environment only).
+- Anyone who logs in controls the whole desktop, including a terminal.
+  Do not sign in to sensitive accounts unless you accept that risk.
+- Chrome runs with `--no-sandbox` (required in this container setup).
+
+## Limitations
+
+- Install downloads ~600 MB–1 GB (Chrome, Firefox, .deb closure) and
+  `vendor/` is roughly 1.5–2.5 GB on disk. First deploy/build can take
+  several minutes; if Altare's build step times out, re-deploy —
+  `install.sh` is idempotent and skips finished downloads within the
+  same filesystem, but a fresh build container starts over.
+- `/dev/shm` in app containers is often small; Chrome is launched with
+  `--disable-dev-shm-usage` to cope, at some performance cost.
+- No sound. Clipboard through noVNC is best-effort.
+- Files live in `vendor/home/` inside the app filesystem; they may not
+  survive redeploys unless Altare keeps the app disk.
+- Persian/Arabic fonts: Noto core + DejaVu + Liberation are installed.
+
+## Local test
+
+```bash
+bash install.sh
+DESKTOP_PASSWORD=choose-one PORT=6080 bash start.sh
+# open http://localhost:6080/vnc.html
+```

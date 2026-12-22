@@ -67,7 +67,7 @@ if [ "$ok" != 1 ]; then
   exit 1
 fi
 if ! pactl list short sinks 2>/dev/null | grep -qw helo; then
-  pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=helo node.description=Helo media.class=Audio/Sink object.linger=true audio.position=[ FL FR ] }' >>/tmp/pipewire.log 2>&1 || true
+  pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=helo node.description=Helo media.class=Audio/Sink object.linger=true node.always-process=true audio.position=[ FL FR ] }' >>/tmp/pipewire.log 2>&1 || true
 fi
 for i in $(seq 1 20); do
   pactl list short sinks 2>/dev/null | grep -qw helo && break
@@ -75,6 +75,10 @@ for i in $(seq 1 20); do
 done
 pactl set-default-sink helo 2>/dev/null || true
 pactl set-default-source helo.monitor 2>/dev/null || true
+# Silent driver stream: without wireplumber the null sink has no clock
+# driver, so helo.monitor produces no samples (parec empty). A silent
+# ffmpeg playback into helo keeps the sink running.
+ffmpeg -nostdin -loglevel error -re -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=48000 -f pulse helo >>/tmp/ffmpeg-silence.log 2>&1 & PIDS+=($!)
 echo "[audio] PipeWire up, default sink: $(pactl get-default-sink 2>/dev/null)"
 wait -n "${PIDS[@]}"
 echo "[audio] a PipeWire piece exited" >&2

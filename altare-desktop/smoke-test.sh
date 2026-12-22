@@ -20,15 +20,16 @@ sleep 2
 openbox >/dev/null 2>&1 & OB=$!
 xterm >/dev/null 2>&1 & XT=$!
 fail=0
+note(){ echo "SMOKE: $*"; }
 for cycle in 1 2; do
   setpriv --no-new-privs tint2 >/tmp/tint2-test.log 2>&1 & PANEL=$!
   setpriv --no-new-privs /usr/local/bin/helo-audio.sh >/tmp/audio-test.log 2>&1 & AUDIO=$!
   sleep 15
-  kill -0 $PANEL 2>/dev/null || { echo "cycle$cycle tint2 DIED"; cat /tmp/tint2-test.log; fail=1; }
-  kill -0 $AUDIO 2>/dev/null || { echo "cycle$cycle audio DIED"; cat /tmp/audio-test.log /tmp/pipewire*.log 2>/dev/null; fail=1; }
-  pactl info >/dev/null 2>&1 || { echo "cycle$cycle pactl FAILED"; cat /tmp/audio-test.log; fail=1; }
-  pactl list short sinks 2>/dev/null | grep -qw helo || { echo "cycle$cycle sink missing"; pactl list short sinks; fail=1; }
-  echo "cycle$cycle panel+audio alive, sink ok"
+  kill -0 $PANEL 2>/dev/null || { echo "cycle$cycle tint2 DIED"; cat /tmp/tint2-test.log; fail=11; }
+  kill -0 $AUDIO 2>/dev/null || { echo "cycle$cycle audio DIED"; cat /tmp/audio-test.log /tmp/pipewire*.log 2>/dev/null; fail=12; }
+  pactl info >/dev/null 2>&1 || { echo "cycle$cycle pactl FAILED"; cat /tmp/audio-test.log; fail=13; }
+  pactl list short sinks 2>/dev/null | grep -qw helo || { echo "cycle$cycle sink missing"; pactl list short sinks; fail=14; }
+  note "cycle$cycle panel+audio alive, sink ok fail=$fail"
   kill $PANEL $AUDIO 2>/dev/null; sleep 2
   pkill -x pipewire-pulse 2>/dev/null; pkill -x pipewire 2>/dev/null; sleep 1
 done
@@ -38,7 +39,7 @@ if [ $fail = 0 ]; then
   timeout 3 parec --device=helo.monitor --file-format=wav /tmp/smoke.wav || true
   sz=$(stat -c%s /tmp/smoke.wav 2>/dev/null || echo 0)
   echo "parec wav bytes: $sz"
-  [ "$sz" -gt 1000 ] || { echo "parec too small"; fail=1; }
+  [ "$sz" -gt 1000 ] || { echo "parec too small"; fail=15; }
   kill $AUDIO 2>/dev/null
 fi
 [ $fail = 0 ] && echo "smoke OK: tint2(TC)+PipeWire 2 cycles, helo sink, parec, no-dbus, no-new-privs"

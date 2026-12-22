@@ -33,9 +33,6 @@ rm -f "$XDG_RUNTIME_DIR/pulse/native" "$XDG_RUNTIME_DIR/pipewire-0" \
 for d in pipewire pipewire-pulse; do
   mkdir -p "$HOME/.config/$d/${d}.conf.d"
   cat > "$HOME/.config/$d/${d}.conf.d/99-helo.conf" <<'EOF'
-context.properties = {
-    core.daemon = true
-}
 context.modules = [
     { name = libpipewire-module-rt
       args = { nice.level = 0 rt.prio = 0 rtkit.enabled = false }

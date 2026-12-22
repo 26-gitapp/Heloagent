@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Helo audio: PipeWire user-mode, no wireplumber (dies on Altare dbus;
 # silent paplay loop below drives the null sink clock).
-# D-Bus addresses point at a dead socket so probing fails fast on
-# Altare instead of hanging on NoReply. No root.
+# Uses a real session D-Bus address when one is already reachable; falls
+# back to a dead socket (fails fast instead of hanging on NoReply) only
+# when none is. No root.
 # pipewire + pipewire-pulse; null sink "helo" default output, API records
 # helo.monitor via parec.
 set -u
@@ -11,11 +12,32 @@ mkdir -p "$XDG_RUNTIME_DIR/pulse"
 chmod 700 "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/pulse" 2>/dev/null || true
 export PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR"
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
-# D-Bus on Altare is absent/dead; probing it kills pieces. Point both
-# buses at a nonexistent socket so clients fail fast instead of hanging
-# on NoReply, and disable rtkit in config below.
-export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
+# Prefer a REAL, already-reachable session bus if one exists (e.g. the
+# dbus-daemon docker-entrypoint.sh/start.sh starts before this script
+# runs) over a synthetic dead socket — a previous version of this script
+# always clobbered DBUS_SESSION_BUS_ADDRESS with the dead-socket trick
+# below, which broke audio even on hosts where a working bus was right
+# there. Only fall back to "fail fast on a nonexistent socket" (instead of
+# hanging on NoReply) when no session bus is actually reachable. There is
+# no real system bus either way, so that one always points at the dead
+# socket.
+_bus_is_reachable() {
+  case "$1" in
+    unix:path=*)
+      p="${1#unix:path=}"; p="${p%%,*}"
+      [ -S "$p" ]
+      ;;
+    unix:abstract=*) [ -n "$1" ] ;;  # abstract sockets have no path to stat; trust it
+    *) return 1 ;;
+  esac
+}
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
+if _bus_is_reachable "${DBUS_SESSION_BUS_ADDRESS:-}"; then
+  echo "[audio] using existing session bus: $DBUS_SESSION_BUS_ADDRESS" >&2
+else
+  echo "[audio] no reachable session bus, using dead-socket fast-fail" >&2
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
+fi
 
 # Single instance: if another helo-audio holds the lock, exit quietly.
 exec 9>"$XDG_RUNTIME_DIR/helo-audio.lock"

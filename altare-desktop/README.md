@@ -9,6 +9,42 @@ the official Chrome/Firefox builds and extracts them under `vendor/`
 Right-click the desktop for the menu: Google Chrome, Mozilla Firefox,
 Terminal. Chrome autostarts.
 
+## Docker image (recommended for Altare Docker Apps)
+
+Prebuilt image, published by GitHub Actions from `Dockerfile` in this
+folder:
+
+```
+ghcr.io/26-gitapp/helo-desktop:latest
+```
+
+Altare console: **Apps → New app → Docker image**, then set:
+
+| Field | Value |
+|---|---|
+| Image | `ghcr.io/26-gitapp/helo-desktop:latest` |
+| Private registry | OFF (public image) |
+| Port | `6080` |
+| Data folder | `/home/desktop` |
+| Size | at least 2 GB RAM (4 GB recommended), 1+ CPU |
+
+Environment variables:
+
+| Variable | Value |
+|---|---|
+| `DESKTOP_PASSWORD` | **required** — a strong password you choose; the container refuses to start without it |
+| `TZ` | `America/Los_Angeles` |
+
+Open the app's `https://<name>.go.altare.global` address, click
+**Connect**, and enter `DESKTOP_PASSWORD` (VNC uses the first
+8 characters). Local test:
+
+```bash
+docker build -t helo-desktop altare-desktop
+docker run --rm -p 6080:6080 -e DESKTOP_PASSWORD=<your-password> helo-desktop
+# open http://localhost:6080/vnc.html
+```
+
 ## Altare console settings (exact)
 
 Create the app: **Apps → New app → GitHub repository** →

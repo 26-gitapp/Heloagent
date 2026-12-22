@@ -34,6 +34,8 @@ Environment variables:
 |---|---|
 | `DESKTOP_PASSWORD` | **required** — a strong password you choose; the container refuses to start without it |
 | `TZ` | `America/Los_Angeles` |
+| `DESKTOP_VIEW_PASSWORD` | optional — view-only password (see below) |
+| `API_TOKEN` | optional — enables the REST API (see below) |
 
 Open the app's `https://<name>.go.altare.global` address, click
 **Connect**, and enter `DESKTOP_PASSWORD` (VNC uses the first
@@ -70,6 +72,17 @@ Environment variables (**Settings → Variables**):
 `https://<name>.go.altare.global` address, click **Connect**, and enter
 `DESKTOP_PASSWORD`. Note: VNC authentication uses only the first
 8 characters of the password.
+
+## Multi-user viewing (view-only)
+
+Several people can connect at the same time to the same screen
+(x11vnc `-shared`). `DESKTOP_PASSWORD` gives full control;
+set `DESKTOP_VIEW_PASSWORD` to a different password for view-only
+watchers: they enter it at the same Connect prompt and can watch
+live — including while an agent works through the API — but their
+mouse/keyboard input is ignored. Both passwords use only their
+first 8 characters (VNC limit), so make the first 8 differ.
+Taskbar: left-click a task to restore/minimize, right-click closes it.
 
 ## Security
 

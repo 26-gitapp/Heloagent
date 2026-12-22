@@ -152,6 +152,11 @@ task_maximum_size = 180 35
 task_padding = 6 4
 task_background_id = 2
 task_active_background_id = 3
+mouse_left = toggle_iconify
+mouse_middle = none
+mouse_right = close
+mouse_scroll_up = toggle
+mouse_scroll_down = iconify
 systray_padding = 4 4 4
 time1_format = %H:%M
 clock_padding = 6 4
@@ -192,9 +197,18 @@ start_audio() {
   pactl set-default-source helo.monitor >/dev/null 2>&1 || true
 }
 start_x11vnc() {
-  x11vnc -storepasswd "$DESKTOP_PASSWORD" /tmp/vncpass >/dev/null 2>&1
+  # Multi-user: -shared lets several viewers connect at once to the same
+  # screen. DESKTOP_PASSWORD = full control; optional
+  # DESKTOP_VIEW_PASSWORD = view-only (watch, no input) via x11vnc
+  # -passwdfile with __BEGIN_VIEWONLY__ marker; rm: deletes file after read.
+  umask 077
+  if [ -n "${DESKTOP_VIEW_PASSWORD:-}" ]; then
+    printf '%s\n__BEGIN_VIEWONLY__\n%s\n' "$DESKTOP_PASSWORD" "$DESKTOP_VIEW_PASSWORD" > /tmp/vncpass
+  else
+    printf '%s\n' "$DESKTOP_PASSWORD" > /tmp/vncpass
+  fi
   chmod 600 /tmp/vncpass
-  x11vnc -display :99 -rfbauth /tmp/vncpass -localhost -forever \
+  x11vnc -display :99 -passwdfile rm:/tmp/vncpass -localhost -forever \
     -shared -noxdamage -quiet &
   PIDS+=($!)
 }

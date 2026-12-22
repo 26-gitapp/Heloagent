@@ -24,11 +24,7 @@ cat > "$HOME/.local/bin/google-chrome" <<'EOF'
 exec /usr/bin/google-chrome --no-sandbox --disable-dev-shm-usage \
   --disable-gpu --no-first-run --disable-dev-shm-usage "$@"
 EOF
-cat > "$HOME/.local/bin/firefox" <<'EOF'
-#!/bin/sh
-exec /opt/firefox/firefox "$@"
-EOF
-chmod +x "$HOME/.local/bin/google-chrome" "$HOME/.local/bin/firefox"
+chmod +x "$HOME/.local/bin/google-chrome"
 export PATH="$HOME/.local/bin:$PATH"
 
 # Openbox right-click menu + desktop entries.
@@ -37,14 +33,13 @@ cat > "$HOME/.config/openbox/menu.xml" <<EOF
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
   <menu id="root-menu" label="Desktop">
     <item label="Google Chrome"><action name="Execute"><command>$HOME/.local/bin/google-chrome</command></action></item>
-    <item label="Mozilla Firefox"><action name="Execute"><command>$HOME/.local/bin/firefox</command></action></item>
     <item label="Terminal"><action name="Execute"><command>xterm</command></action></item>
     <separator/>
     <item label="Reconfigure"><action name="Reconfigure"/></item>
   </menu>
 </openbox_menu>
 EOF
-for app in "google-chrome:Google Chrome" "firefox:Mozilla Firefox"; do
+for app in "google-chrome:Google Chrome"; do
   bin="${app%%:*}"; name="${app#*:}"
   cat > "$HOME/Desktop/$bin.desktop" <<EOF
 [Desktop Entry]

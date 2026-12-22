@@ -1,4 +1,4 @@
-# Helo Desktop — original Google Chrome + Mozilla Firefox over noVNC.
+# Helo Desktop — original Google Chrome over noVNC.
 # Built for Altare Docker Apps (linux/amd64, one TCP port, HTTPS front).
 FROM ubuntu:24.04
 
@@ -10,7 +10,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # Desktop stack + browser runtime libraries + fonts.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl wget gnupg tzdata xz-utils \
+      ca-certificates curl wget gnupg tzdata \
       xvfb openbox x11vnc novnc websockify xterm dbus-x11 x11-utils \
       fonts-noto-core fonts-dejavu-core fonts-liberation \
       libgtk-3-0t64 libdbus-glib-1-2 libasound2t64 libx11-xcb1 \
@@ -29,17 +29,6 @@ RUN curl -fsSL -o /tmp/google-chrome.deb \
     && rm -f /tmp/google-chrome.deb \
     && rm -rf /var/lib/apt/lists/* \
     && google-chrome --version
-
-# Original Mozilla Firefox (official tarball from Mozilla, NOT the
-# Ubuntu snap transitional package).
-RUN set -eux; \
-    curl -fsSL -o /tmp/firefox.tar.xz \
-      "https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64&lang=en-US"; \
-    ls -lh /tmp/firefox.tar.xz; \
-    tar -xJf /tmp/firefox.tar.xz -C /opt; \
-    rm -f /tmp/firefox.tar.xz; \
-    ln -sf /opt/firefox/firefox /usr/local/bin/firefox; \
-    /opt/firefox/firefox --version
 
 # Non-root desktop user.
 RUN useradd -m -u 1001 -s /bin/bash desktop \

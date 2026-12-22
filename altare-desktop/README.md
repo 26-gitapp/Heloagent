@@ -133,11 +133,15 @@ Same HTTPS address, path `/v1/*`. Set env `API_TOKEN` (strong random,
 never commit it) to enable; unset = API disabled. Optional
 `API_TOKEN_EXPIRES` (unix timestamp). Rotate/revoke instantly by changing
 `API_TOKEN` in Altare and redeploying. No Tailscale.
+Auth accepts either header — `Authorization: Bearer <token>` or
+`X-API-Token: <token>` — same token, same constant-time check; never put
+the token in a URL/query string.
 
 ```bash
 BASE=https://<name>.go.altare.global
 curl $BASE/v1/health
 curl -H "Authorization: Bearer $API_TOKEN" $BASE/v1/status
+curl -H "X-API-Token: $API_TOKEN" $BASE/v1/status   # equivalent header
 curl -H "Authorization: Bearer $API_TOKEN" $BASE/v1/openapi.json
 curl -X POST -H "Authorization: Bearer $API_TOKEN" \
   -H 'Content-Type: application/json' \

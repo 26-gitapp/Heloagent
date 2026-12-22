@@ -4,7 +4,9 @@
 Stdlib only. Listens on $PORT (6080): /v1/* is the API, everything else is
 proxied to websockify/noVNC on 127.0.0.1:6081 (incl. WebSocket upgrade).
 Auth: Authorization: Bearer $API_TOKEN. If API_TOKEN is unset the API is
-disabled (503) and only noVNC is served. Optional API_TOKEN_EXPIRES (unix ts).
+disabled (503) and only noVNC is served. X-API-Token: $API_TOKEN is accepted
+as an alternative header (same token, same constant-time check). The token
+is never accepted from a query string/URL. Optional API_TOKEN_EXPIRES (unix ts).
 No Tailscale; rides the Altare HTTPS domain. Secrets/typed text/clipboard/
 screenshots are never logged; op log keeps time/type/result/code only.
 Op log entries also expire after 1h (on top of the 200-entry cap). Browser
@@ -214,8 +216,11 @@ def openapi():
     return {"openapi": "3.1.0",
             "info": {"title": "Helo Desktop API", "version": "1.0.0"},
             "servers": [{"url": "/"}],
-            "components": {"securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}},
-            "security": [{"bearer": []}], "paths": paths}
+            "components": {"securitySchemes": {
+                "bearer": {"type": "http", "scheme": "bearer"},
+                "apiTokenHeader": {"type": "apiKey", "in": "header", "name": "X-API-Token",
+                                   "description": "Alternative to Authorization: Bearer, same token"}}},
+            "security": [{"bearer": []}, {"apiTokenHeader": []}], "paths": paths}
 
 # ---------- API logic ----------
 class ApiError(Exception):
@@ -578,8 +583,18 @@ class Handler(BaseHTTPRequestHandler):
         exp = os.environ.get("API_TOKEN_EXPIRES", "")
         if exp and time.time() > float(exp):
             return False
-        given = self.headers.get("Authorization", "").strip()
-        return given.startswith("Bearer ") and hmac.compare_digest(given[7:].strip(), token)
+        # Two accepted header forms, same constant-time compare_digest check
+        # after strip() on both sides. Prefer Authorization: Bearer; fall
+        # back to X-API-Token for clients that can't set an Authorization
+        # header. Neither is ever logged, and the token is never accepted
+        # from a query string/URL.
+        auth = self.headers.get("Authorization", "").strip()
+        if auth.startswith("Bearer "):
+            return hmac.compare_digest(auth[7:].strip(), token)
+        alt = self.headers.get("X-API-Token", "").strip()
+        if alt:
+            return hmac.compare_digest(alt, token)
+        return False
     def rate_ok(self):
         now = time.time()
         with LOCK:

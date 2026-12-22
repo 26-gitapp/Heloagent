@@ -14,12 +14,21 @@
       "bearer": {
         "type": "http",
         "scheme": "bearer"
+      },
+      "apiTokenHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Token",
+        "description": "Alternative to Authorization: Bearer, same token"
       }
     }
   },
   "security": [
     {
       "bearer": []
+    },
+    {
+      "apiTokenHeader": []
     }
   ],
   "paths": {

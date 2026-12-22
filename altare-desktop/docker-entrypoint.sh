@@ -24,6 +24,10 @@ mkdir -p "$XDG_RUNTIME_DIR/pulse"
 chmod 700 "$XDG_RUNTIME_DIR/pulse"
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
 export PULSE_COOKIE="$XDG_RUNTIME_DIR/pulse/cookie"
+# v2rayN TUN mode asks for a sudo password in the GUI despite passwordless
+# sudo. Give the desktop user a real password = DESKTOP_PASSWORD so that
+# prompt (and pkexec/polkit) accepts the same password as the desktop.
+printf 'desktop:%s\n' "$DESKTOP_PASSWORD" | sudo -n chpasswd 2>/dev/null || true
 # Drop stale PulseAudio client/daemon config + cookie from the persistent
 # home: an old client.conf/cookie pointing at a dead server makes pactl
 # and Chrome fail with D-Bus/socket errors after redeploy.

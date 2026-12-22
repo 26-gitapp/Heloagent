@@ -152,7 +152,8 @@ Audio output is a virtual PulseAudio null sink: Chrome plays into it and
 `POST /v1/audio/record` {"seconds":10} returns mp3 base64 captured from
 its monitor (silence if nothing is playing; max 120s; nothing stored).
 `GET /v1/audio/status` shows the sink. The `desktop` user has
-passwordless sudo (this is your own container; anyone with the desktop
+passwordless sudo, and the desktop user's password is set to
+DESKTOP_PASSWORD (so v2rayN TUN's sudo prompt accepts it; this is your own container; anyone with the desktop
 password or API token effectively has root — protect both). Desktop has a tint2 taskbar (minimized windows restore from it)
 and icons launch directly.
 

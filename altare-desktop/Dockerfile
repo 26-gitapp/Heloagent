@@ -56,7 +56,7 @@ RUN useradd -m -u 1001 -s /bin/bash desktop \
     && echo 'desktop ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/desktop \
     && chmod 440 /etc/sudoers.d/desktop \
     && su desktop -c 'sudo -n true' \
-    && echo "passwordless sudo for desktop verified"
+    && echo 'desktop:testpass' | chpasswd && passwd -S desktop | grep -q ' P ' && echo "passwordless sudo + desktop password verified"
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY api.py /usr/local/bin/helo-api.py

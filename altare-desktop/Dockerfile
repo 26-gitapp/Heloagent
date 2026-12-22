@@ -60,7 +60,34 @@ RUN useradd -m -u 1001 -s /bin/bash desktop \
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY api.py /usr/local/bin/helo-api.py
+COPY tint2rc pulse.pa /usr/local/share/helo/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+# Build-time smoke test: tint2 (taskbar config) and PulseAudio (minimal
+# config) must actually stay up under Xvfb as the desktop user. This
+# catches the segfault/daemon-death restart loops seen on Altare.
+RUN mkdir -p /tmp/xdg-test /home/desktop/Desktop \
+    && chmod 700 /tmp/xdg-test \
+    && for n in google-chrome v2rayn pcmanfm xterm; do \
+         printf '[Desktop Entry]\nType=Application\nName=%s\nExec=true\nIcon=utilities-terminal\n' "$n" \
+           > "/home/desktop/Desktop/$n.desktop"; \
+       done \
+    && chown -R desktop:desktop /tmp/xdg-test /home/desktop/Desktop \
+    && su desktop -c ' \
+         export HOME=/home/desktop DISPLAY=:98 XDG_RUNTIME_DIR=/tmp/xdg-test \
+                PULSE_SERVER=unix:/tmp/xdg-test/pulse/native; \
+         mkdir -p /tmp/xdg-test/pulse; \
+         Xvfb :98 -screen 0 1280x800x24 -nolisten tcp & XVFB=$!; sleep 2; \
+         tint2 -c /usr/local/share/helo/tint2rc >/tmp/tint2-test.log 2>&1 & TINT=$!; \
+         pulseaudio -n -F /usr/local/share/helo/pulse.pa --exit-idle-time=-1 \
+           --disallow-exit --daemonize=no >/tmp/pulse-test.log 2>&1 & PULSE=$!; \
+         sleep 5; \
+         kill -0 $TINT || { echo "tint2 DIED"; cat /tmp/tint2-test.log; exit 1; }; \
+         pactl info >/dev/null || { echo "pulseaudio DIED"; cat /tmp/pulse-test.log; exit 1; }; \
+         pactl list short sinks | grep -q helo || { echo "null sink missing"; cat /tmp/pulse-test.log; exit 1; }; \
+         echo "smoke test OK: tint2 alive, pulseaudio up, helo sink present"; \
+         kill $TINT $PULSE $XVFB 2>/dev/null; true' \
+    && rm -rf /tmp/xdg-test
 
 USER desktop
 WORKDIR /home/desktop

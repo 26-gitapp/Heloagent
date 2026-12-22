@@ -17,6 +17,9 @@ mkdir -p "$HOME/Desktop" "$HOME/.config/openbox" "$HOME/.config/pcmanfm/default"
   "$HOME/.config/libfm" "$HOME/.local/bin" "$HOME/.local/share" /tmp/xdg-runtime
 chmod 700 /tmp/xdg-runtime 2>/dev/null || true
 export XDG_RUNTIME_DIR=/tmp/xdg-runtime
+mkdir -p "$XDG_RUNTIME_DIR/pulse"
+chmod 700 "$XDG_RUNTIME_DIR/pulse" 2>/dev/null || true
+export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
 
 # --- Launchers -------------------------------------------------------------
 # Chrome: persistent profile in the data folder; clear stale singleton locks
@@ -130,49 +133,8 @@ cat > "$HOME/.config/openbox/menu.xml" <<EOF
 EOF
 
 mkdir -p "$HOME/.config/tint2"
-cat > "$HOME/.config/tint2/tint2rc" <<EOF
-panel_monitor = all
-panel_position = bottom center horizontal
-panel_size = 100% 40
-panel_margin = 0 0
-panel_padding = 6 4 6
-panel_background_id = 1
-panel_items = LTSBC
-launcher_item_app = $HOME/Desktop/google-chrome.desktop
-launcher_item_app = $HOME/Desktop/v2rayn.desktop
-launcher_item_app = $HOME/Desktop/pcmanfm.desktop
-launcher_item_app = $HOME/Desktop/xterm.desktop
-launcher_icon_size = 28
-taskbar_mode = single_desktop
-taskbar_padding = 4 4 4
-taskbar_background_id = 0
-task_text = 1
-task_icon = 1
-task_maximum_size = 180 35
-task_padding = 6 4
-task_background_id = 2
-task_active_background_id = 3
-mouse_left = toggle_iconify
-mouse_middle = none
-mouse_right = close
-mouse_scroll_up = toggle
-mouse_scroll_down = iconify
-systray_padding = 4 4 4
-time1_format = %H:%M
-clock_padding = 6 4
-background_id = 1
-rounded = 0
-border_width = 0
-background_color = #1a1a2e 100
-background_id = 2
-rounded = 4
-border_width = 0
-background_color = #2d4059 100
-background_id = 3
-rounded = 4
-border_width = 0
-background_color = #ea5455 100
-EOF
+# Shipped config wins over any stale copy in the persistent data folder.
+cp /usr/local/share/helo/tint2rc "$HOME/.config/tint2/tint2rc"
 
 PIDS=()
 cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; }
@@ -184,17 +146,20 @@ start_xvfb() {
 }
 start_openbox() { openbox & PIDS+=($!); }
 start_desktop_icons() { pcmanfm --desktop >/dev/null 2>&1 & PIDS+=($!); }
-start_taskbar() { tint2 >/dev/null 2>&1 & PIDS+=($!); }
+start_taskbar() { tint2 >>/tmp/tint2.log 2>&1 & PIDS+=($!); }
 start_audio() {
   # Virtual audio: PulseAudio null sink is the default output, so Chrome
   # plays into it and the API can record from its monitor source.
-  pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 || true
+  # Minimal config only (stock config's udev/dbus modules kill the daemon
+  # in the container). Foreground + supervised with backoff; log to file.
+  mkdir -p "$XDG_RUNTIME_DIR/pulse"
+  chmod 700 "$XDG_RUNTIME_DIR/pulse" 2>/dev/null || true
+  rm -f "$XDG_RUNTIME_DIR/pulse/pid" "$XDG_RUNTIME_DIR/pulse/native"
+  pulseaudio -n -F /usr/local/share/helo/pulse.pa \
+    --exit-idle-time=-1 --disallow-exit --daemonize=no \
+    >>/tmp/pulse.log 2>&1 &
+  PIDS+=($!)
   for i in 1 2 3 4 5; do pactl info >/dev/null 2>&1 && break; sleep 1; done
-  pactl list short sinks 2>/dev/null | grep -q '^[^[:space:]]*[[:space:]]helo[[:space:]]' \
-    || pactl load-module module-null-sink sink_name=helo \
-         sink_properties=device.description=Helo >/dev/null 2>&1 || true
-  pactl set-default-sink helo >/dev/null 2>&1 || true
-  pactl set-default-source helo.monitor >/dev/null 2>&1 || true
 }
 start_x11vnc() {
   # Multi-user: -shared lets several viewers connect at once to the same
@@ -243,15 +208,42 @@ PORT="$PORT" python3 /usr/local/bin/helo-api.py &
 API_PID=$!
 PIDS+=($API_PID)
 
-# Supervision: restart desktop pieces if they die, exit if websockify dies.
+# Supervision: restart desktop pieces if they die, with exponential
+# backoff (5s -> 60s cap) so a crashing piece cannot flood the logs.
+# Exit if websockify or the API dies.
+declare -A RESTART_AT=() RESTART_DELAY=()
+supervise() { # name check-command start-function
+  local name="$1" check="$2" starter="$3" now delay
+  if eval "$check" >/dev/null 2>&1; then
+    RESTART_DELAY[$name]=5
+    return 0
+  fi
+  now=$(date +%s)
+  if [ "$now" -lt "${RESTART_AT[$name]:-0}" ]; then
+    return 0
+  fi
+  delay="${RESTART_DELAY[$name]:-5}"
+  echo "[desktop] $name died, restarting (backoff ${delay}s)"
+  case "$name" in
+    tint2) tail -n 5 /tmp/tint2.log 2>/dev/null | sed 's/^/[tint2] /' ;;
+    PulseAudio) tail -n 5 /tmp/pulse.log 2>/dev/null | sed 's/^/[pulse] /' ;;
+  esac
+  "$starter"
+  RESTART_AT[$name]=$((now + delay))
+  delay=$((delay * 2)); [ "$delay" -gt 60 ] && delay=60
+  RESTART_DELAY[$name]=$delay
+}
 while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
   sleep 5
-  pgrep -x Xvfb >/dev/null || { echo "[desktop] Xvfb died, restarting"; start_xvfb; sleep 2; start_openbox; start_desktop_icons; start_taskbar; start_x11vnc; }
-  pgrep -x openbox >/dev/null || { echo "[desktop] Openbox died, restarting"; start_openbox; }
-  pgrep -x pcmanfm >/dev/null || { echo "[desktop] pcmanfm died, restarting"; start_desktop_icons; }
-  pgrep -x tint2 >/dev/null || { echo "[desktop] tint2 died, restarting"; start_taskbar; }
-  pactl info >/dev/null 2>&1 || { echo "[desktop] PulseAudio died, restarting"; start_audio; }
-  pgrep -x x11vnc >/dev/null || { echo "[desktop] x11vnc died, restarting"; start_x11vnc; }
+  if ! pgrep -x Xvfb >/dev/null; then
+    echo "[desktop] Xvfb died, restarting stack"
+    start_xvfb; sleep 2; start_openbox; start_desktop_icons; start_taskbar; start_x11vnc
+  fi
+  supervise Openbox 'pgrep -x openbox' start_openbox
+  supervise pcmanfm 'pgrep -x pcmanfm' start_desktop_icons
+  supervise tint2 'pgrep -x tint2' start_taskbar
+  supervise PulseAudio 'pactl info' start_audio
+  supervise x11vnc 'pgrep -x x11vnc' start_x11vnc
 done
-echo "[desktop] websockify exited" >&2
+echo "[desktop] websockify/API exited" >&2
 exit 1

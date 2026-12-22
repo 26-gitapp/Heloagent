@@ -7,6 +7,12 @@ Auth: Authorization: Bearer $API_TOKEN. If API_TOKEN is unset the API is
 disabled (503) and only noVNC is served. Optional API_TOKEN_EXPIRES (unix ts).
 No Tailscale; rides the Altare HTTPS domain. Secrets/typed text/clipboard/
 screenshots are never logged; op log keeps time/type/result/code only.
+Op log entries also expire after 1h (on top of the 200-entry cap). Browser
+credential/cookie stores (Chromium "Cookies"/"Login Data"/"Web Data" etc.)
+are never readable, downloadable, or copyable via /v1/files, even though
+they live under HOME. Any /v1/exec command containing "sudo" additionally
+requires confirm:true (admin-privileged commands need separate owner
+confirmation).
 """
 import base64, collections, hashlib, hmac, json, os, platform, re, shutil
 import socket, subprocess, sys, threading, time, urllib.request, uuid
@@ -27,6 +33,7 @@ LOCK = threading.Lock()
 APPS = {
     "chrome": [str(HOME / ".local/bin/google-chrome")],
     "google-chrome": [str(HOME / ".local/bin/google-chrome")],
+    "firefox": [str(HOME / ".local/bin/firefox")],
     "v2rayn": [str(HOME / ".local/bin/v2rayn")],
     "files": ["pcmanfm", str(HOME)],
     "pcmanfm": ["pcmanfm", str(HOME)],
@@ -53,6 +60,30 @@ def guard_path(raw):
     if p != HOME and HOME not in p.parents:
         raise ValueError("path outside home")
     return p
+
+# Never extract stored browser credentials/cookies/tokens (Chromium profile
+# stores), even though they live inside HOME and would otherwise pass
+# guard_path. Blocks read/download/copy of these; listing a directory still
+# shows the filename (no content exposure) for transparency.
+SENSITIVE_FILENAMES = {
+    "cookies", "login data", "login data for account", "web data",
+    "network persistent state", "cookies-journal",
+}
+def is_sensitive_path(p):
+    name = p.name.lower()
+    if name in SENSITIVE_FILENAMES:
+        return True
+    parts = [s.lower() for s in p.parts]
+    if "google-chrome" in parts or "chromium" in parts or "mozilla" in parts:
+        if name.endswith((".sqlite", ".sqlite3", ".sqlite-wal", ".sqlite-shm")) and (
+            "cookie" in name or "login" in name or "key" in name
+        ):
+            return True
+    return False
+
+def deny_if_sensitive(p):
+    if is_sensitive_path(p):
+        raise ApiError(403, "refusing to read/copy browser credential or cookie store")
 
 # ---------- Chrome DevTools Protocol (minimal websocket client) ----------
 def cdp_tabs():
@@ -149,7 +180,9 @@ def openapi():
         {"action": S, "x": I, "y": I, "button": I, "text": S, "keys": S, "amount": I})
     paths["/v1/clipboard"] = {**op("Get clipboard"), **op("Set clipboard", "post", {"text": S})}
     paths["/v1/apps"] = op("List launchable apps")
-    paths["/v1/apps/launch"] = op("Launch app: chrome|v2rayn|files|terminal", "post", {"app": S})
+    paths["/v1/apps/launch"] = op(
+        "Launch app: chrome|firefox|files|terminal (+v2rayn on the Docker image)",
+        "post", {"app": S})
     paths["/v1/apps/close"] = op("Close app by name or pid (confirm)", "post", {"app": S, "pid": I, "confirm": B})
     paths["/v1/processes"] = op("List processes")
     paths["/v1/processes/kill"] = op("Kill process (confirm)", "post", {"pid": I, "confirm": B})
@@ -170,7 +203,8 @@ def openapi():
     paths["/v1/files/copy"] = op("Copy", "post", {"src": S, "dst": S, "confirm": B})
     paths["/v1/files/move"] = op("Move/rename", "post", {"src": S, "dst": S, "confirm": B})
     paths["/v1/files/delete"] = op("Delete (confirm)", "post", {"path": S, "confirm": B})
-    paths["/v1/exec"] = op("Run command", "post", {"cmd": S, "cwd": S, "timeout": I})
+    paths["/v1/exec"] = op("Run command (cmd containing 'sudo' needs confirm:true)",
+                           "post", {"cmd": S, "cwd": S, "timeout": I, "confirm": B})
     paths["/v1/settings"] = {**op("Device settings"), **op("Change display resolution (confirm)", "post",
         {"display_resolution": S, "confirm": B})}
     paths["/v1/system/restart-desktop"] = op("Restart desktop pieces (confirm)", "post", {"confirm": B})
@@ -308,6 +342,9 @@ def handle(method, path, query, body):
         app = str(body.get("app", "")).lower()
         if app not in APPS:
             raise ApiError(400, f"unknown app; allowed: {sorted(set(APPS))}")
+        exe = APPS[app][0]
+        if not (Path(exe).is_absolute() and Path(exe).exists()) and shutil.which(exe) is None:
+            raise ApiError(404, f"'{app}' is not installed on this deployment")
         subprocess.Popen(APPS[app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          env={**os.environ, "DISPLAY": ":99"}, start_new_session=True)
         return {"launched": app}
@@ -317,6 +354,7 @@ def handle(method, path, query, body):
             os.kill(int(body["pid"]), 15); return {"closed_pid": int(body["pid"])}
         app = str(body.get("app", "")).lower()
         pattern = {"chrome": "google-chrome", "google-chrome": "google-chrome",
+                   "firefox": "firefox",
                    "v2rayn": "v2rayN", "files": "pcmanfm", "pcmanfm": "pcmanfm",
                    "terminal": "xterm", "xterm": "xterm"}.get(app)
         if not pattern:
@@ -406,6 +444,9 @@ def handle(method, path, query, body):
         cmd = body.get("cmd")
         if not cmd:
             raise ApiError(400, "cmd required")
+        cmd_str = " ".join(str(c) for c in cmd) if isinstance(cmd, list) else str(cmd)
+        if re.search(r"(^|\s)sudo(\s|$)", cmd_str):
+            need_confirm(body)  # admin-privileged command: owner must confirm separately
         timeout = min(int(body.get("timeout", 30)), 120)
         cwd = str(guard_path(body.get("cwd", ".")))
         if isinstance(cmd, list):
@@ -451,13 +492,16 @@ def files(method, path, q, body):
     if path == "/v1/files/search":
         base = guard_path(q.get("path", "."))
         needle = q.get("q", "").lower()
-        hits = [str(p) for p in base.rglob("*") if needle in p.name.lower()][:500]
+        hits = [str(p) for p in base.rglob("*")
+                if needle in p.name.lower() and not is_sensitive_path(p)][:500]
         return {"results": hits}
     if path == "/v1/files/read":
         p = guard_path(q["path"])
+        deny_if_sensitive(p)
         return {"path": str(p), "content": p.read_text(errors="replace")[:500000]}
     if path == "/v1/files/download":
         p = guard_path(q["path"])
+        deny_if_sensitive(p)
         return {"path": str(p), "content_base64": base64.b64encode(p.read_bytes()).decode()}
     if path == "/v1/files/write":
         p = guard_path(body["path"])
@@ -482,6 +526,8 @@ def files(method, path, q, body):
         return {"path": str(p)}
     if path in ("/v1/files/copy", "/v1/files/move"):
         src, dst = guard_path(body["src"]), guard_path(body["dst"])
+        if path.endswith("copy"):
+            deny_if_sensitive(src)
         if dst.exists():
             need_confirm(body)
         if path.endswith("copy"):
@@ -576,6 +622,12 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             OP_LOG.append({"time": int(started), "type": f"{self.command} {parsed.path}",
                            "result": "ok" if code == 200 else "error", "code": code})
+            # Time-based retention on top of the maxlen cap: drop anything
+            # older than 1 hour so op history does not linger (op log holds
+            # no secrets/content, only time/type/result/code, by design).
+            cutoff = time.time() - 3600
+            while OP_LOG and OP_LOG[0]["time"] < cutoff:
+                OP_LOG.popleft()
     def proxy(self):
         try:
             upstream = socket.create_connection(VNC_UPSTREAM, timeout=10)

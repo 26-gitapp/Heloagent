@@ -9,6 +9,17 @@ if [ -z "${DESKTOP_PASSWORD:-}" ]; then
   exit 1
 fi
 
+# Best-effort: sync the Linux "desktop" account password to DESKTOP_PASSWORD.
+# The image bakes a placeholder password at build time (Dockerfile) because
+# only the runtime value is known. This only succeeds where sudo/root is
+# actually usable (e.g. a plain `docker run`); on Altare the container runs
+# as uid 1001 with no_new_privileges, so sudo is unavailable and this is a
+# harmless no-op there. Either way nothing remote reaches this account: the
+# only exposed gates are the VNC password and the API Bearer token below.
+echo "desktop:$DESKTOP_PASSWORD" | sudo -n chpasswd 2>/dev/null \
+  && echo "[desktop] Linux account password synced to DESKTOP_PASSWORD" \
+  || echo "[desktop] NOTE: no sudo at runtime (expected on Altare); Linux account password stays at its build-time placeholder (irrelevant: nothing remote logs into it)"
+
 PORT="${PORT:-6080}"
 export TZ="${TZ:-America/Los_Angeles}"
 export HOME="${HOME:-/home/desktop}"

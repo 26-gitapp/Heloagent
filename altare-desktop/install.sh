@@ -48,6 +48,9 @@ apt-get "${APT_OPTS[@]}" update -qq
 # plain names are Debian / older Ubuntu. Missing alternatives are skipped.
 PKGS=(
   xvfb x11-xkb-utils xkb-data openbox x11vnc novnc xterm dbus dbus-x11
+  pcmanfm gvfs tint2 wmctrl xdotool scrot xclip tesseract-ocr tesseract-ocr-eng
+  pipewire pipewire-pulse pulseaudio-utils ffmpeg
+  adwaita-icon-theme hicolor-icon-theme desktop-file-utils xdg-utils
   fonts-noto-core fonts-dejavu-core fonts-liberation fontconfig
   libnss3 libnspr4 libatk1.0-0t64 libatk1.0-0 libatk-bridge2.0-0t64
   libatk-bridge2.0-0 libcups2t64 libcups2 libdrm2 libxkbcommon0
@@ -174,6 +177,7 @@ else
 fi
 
 # ---------- env file + browser wrappers ----------
+TESSDATA_DIR="$(find "$VENDOR/root/usr/share" -type d -name tessdata 2>/dev/null | head -n1 || true)"
 cat > "$VENDOR/env.sh" <<EOF
 export DESKTOP_VENDOR="$VENDOR"
 export LD_LIBRARY_PATH="$VENDOR/root/usr/lib/x86_64-linux-gnu:$VENDOR/root/lib/x86_64-linux-gnu:$VENDOR/root/usr/lib:$VENDOR/chrome-root/opt/google/chrome:\${LD_LIBRARY_PATH:-}"
@@ -182,6 +186,7 @@ export FONTCONFIG_PATH="$VENDOR/root/etc/fonts"
 export XDG_DATA_DIRS="$VENDOR/root/usr/share:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export XDG_CONFIG_DIRS="$VENDOR/root/etc/xdg:\${XDG_CONFIG_DIRS:-/etc/xdg}"
 export PYTHONPATH="$VENDOR/pylib:\${PYTHONPATH:-}"
+$( [ -n "$TESSDATA_DIR" ] && echo "export TESSDATA_PREFIX=\"$TESSDATA_DIR\"" )
 EOF
 
 cat > "$VENDOR/bin/google-chrome" <<EOF

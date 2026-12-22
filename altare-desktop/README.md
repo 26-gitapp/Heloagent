@@ -67,11 +67,20 @@ Environment variables (**Settings → Variables**):
 |---|---|
 | `DESKTOP_PASSWORD` | **required** — a strong password you choose; the desktop refuses to start without it |
 | `TZ` | `America/Los_Angeles` |
+| `DESKTOP_VIEW_PASSWORD` | optional — view-only password (see below), same as the Docker image |
+| `API_TOKEN` | optional — enables the REST API (see "REST API" below), same as the Docker image |
 
 `PORT` is set by Altare automatically. Open the app's
 `https://<name>.go.altare.global` address, click **Connect**, and enter
 `DESKTOP_PASSWORD`. Note: VNC authentication uses only the first
 8 characters of the password.
+
+This path now runs the same desktop (taskbar, desktop icons, PipeWire
+audio) and the same REST API as the Docker image, with one exception:
+**v2rayN is Docker-image only** here — `install.sh` on this path only
+fetches Chrome + Firefox, so `/v1/apps/launch {"app":"v2rayn"}` correctly
+answers 404 "not installed on this deployment" instead of a raw error.
+Use the Docker image if you need v2rayN.
 
 ## Multi-user viewing (view-only)
 
@@ -95,8 +104,10 @@ Taskbar: left-click a task to restore/minimize, right-click closes it.
 
 ## Limitations
 
-- Install downloads ~600 MB–1 GB (Chrome, Firefox, .deb closure) and
-  `vendor/` is roughly 1.5–2.5 GB on disk. First deploy/build can take
+- Install downloads ~600 MB–1 GB (Chrome, Firefox, .deb closure — now also
+  including pcmanfm, tint2, PipeWire, wmctrl/xdotool/scrot/xclip/tesseract
+  so the taskbar, desktop icons, audio, and REST API all work on this path
+  too) and `vendor/` is roughly 1.5–2.5 GB on disk. First deploy/build can take
   several minutes; if Altare's build step times out, re-deploy —
   `install.sh` is idempotent and skips finished downloads within the
   same filesystem, but a fresh build container starts over.
@@ -147,14 +158,35 @@ exec, settings, restart-desktop, logs. Destructive actions need
 Security: the token gives full desktop control incl. command execution —
 treat it like a password, give it only to a trusted agent, never put it in
 a URL or commit it. Logs keep only time/type/result/code.
+Hardening: the op log also expires entries after 1h (on top of its 200-entry
+cap); `/v1/files/read|download|copy` refuse Chromium credential/cookie
+stores (`Cookies`, `Login Data`, `Web Data`, …) even though they live under
+`$HOME`, so stored browser passwords/cookies/login tokens can never be
+extracted through the API; and any `/v1/exec` command containing `sudo`
+additionally requires `"confirm":true`, so admin-privileged commands need a
+separate explicit confirmation from whoever holds the token.
+Network model: this API rides the same public Altare HTTPS domain as noVNC
+(no Tailscale) — the only gate is the Bearer token (plus HTTPS from
+Altare's edge). There is no separate private/VPN-only network path; if you
+need the API reachable only over a private tailnet instead of the public
+Altare URL, that needs a different hosting setup (a box you run yourself
+with Tailscale installed), not this Altare-hosted image.
 Unsupported in container: camera, microphone, OS restart/shutdown.
 Audio output is a virtual PipeWire null sink: Chrome plays into it and
 `POST /v1/audio/record` {"seconds":10} returns mp3 base64 captured from
 its monitor (silence if nothing is playing; max 120s; nothing stored).
-`GET /v1/audio/status` shows the sink. The `desktop` user has
-passwordless sudo, and the desktop user's password is set to
-DESKTOP_PASSWORD (so v2rayN TUN's sudo prompt accepts it; this is your own container; anyone with the desktop
-password or API token effectively has root — protect both). Desktop has a tint2 taskbar (minimized windows restore from it)
+`GET /v1/audio/status` shows the sink. The `desktop` user has passwordless
+sudo baked in at build time (so v2rayN TUN's sudo prompt would accept it
+where sudo actually works). On a plain `docker run` (real root available),
+`docker-entrypoint.sh` also syncs the Linux account password to
+`DESKTOP_PASSWORD` at startup. **On Altare** the container runs as uid 1001
+with `no_new_privileges`, so sudo/root is unavailable at runtime regardless
+of the sudoers file — v2rayN TUN cannot work there (use SOCKS/system-proxy
+mode) and the Linux account password sync is a no-op; this is harmless
+because nothing remote ever logs into that account — the only gates
+reachable from outside are the VNC password and the API Bearer token, and
+anyone holding either effectively controls the whole desktop, so protect
+both. Desktop has a tint2 taskbar (minimized windows restore from it)
 and icons launch directly.
 
 Idle connections: keepalive is on (x11vnc `-ping 15`, websockify

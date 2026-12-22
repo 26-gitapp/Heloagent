@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Altare desktop runtime: Xvfb + Openbox + x11vnc + noVNC on $PORT.
+# Altare desktop runtime (GitHub-repo / Python-runtime path, no Dockerfile):
+# Xvfb + Openbox + pcmanfm desktop icons + tint2 taskbar + x11vnc + noVNC +
+# PipeWire audio + the REST API on $PORT. Mirrors docker-entrypoint.sh so
+# this path and the Docker image behave the same way.
 # Requires DESKTOP_PASSWORD in the environment. No default password.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -15,10 +18,22 @@ PORT="${PORT:-6080}"
 export TZ="${TZ:-America/Los_Angeles}"
 export HOME="$VENDOR/home"
 export DISPLAY=":99"
-mkdir -p "$HOME/Desktop" "$HOME/.config/openbox" /tmp/bin \
-         "/tmp/xdg-runtime-${UID:-1000}"
+mkdir -p "$HOME/Desktop" "$HOME/.config/openbox" "$HOME/.config/pcmanfm/default" \
+  "$HOME/.config/libfm" "$HOME/.local/bin" "$HOME/.local/share" "$HOME/.config/tint2" \
+  /tmp/bin "/tmp/xdg-runtime-${UID:-1000}"
 chmod 700 "/tmp/xdg-runtime-${UID:-1000}" 2>/dev/null || true
 export XDG_RUNTIME_DIR="/tmp/xdg-runtime-${UID:-1000}"
+mkdir -p "$XDG_RUNTIME_DIR/pulse"
+chmod 700 "$XDG_RUNTIME_DIR/pulse"
+export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+export PULSE_COOKIE="$XDG_RUNTIME_DIR/pulse/cookie"
+rm -rf "$HOME/.config/pulse" "$HOME/.pulse" 2>/dev/null || true
+# Purge stale icon-theme caches (same tint2/pcmanfm segfault workaround as
+# the Docker image — a stale cache from an earlier run is what triggers it).
+rm -rf "$HOME/.cache/icon-theme.cache" "$HOME/.cache/gtk-3.0" \
+  "$HOME/.icons/.icon-theme.cache" 2>/dev/null || true
+find "$HOME/.cache" -maxdepth 2 -name '*icon*cache*' -delete 2>/dev/null || true
+echo "[start] NOTE: no root/sudo here either; same no_new_privileges assumptions as the Docker image"
 
 if [ ! -f "$VENDOR/env.sh" ]; then
   echo "[start] vendor/ missing, running install.sh first..."
@@ -26,34 +41,96 @@ if [ ! -f "$VENDOR/env.sh" ]; then
 fi
 source "$VENDOR/env.sh"
 
+# Make sure these are executable regardless of how the repo was checked out.
+chmod +x "$ROOT/helo-audio.sh" "$ROOT/api.py" 2>/dev/null || true
+
 # xkbcomp where patched Xvfb expects it
 ln -sf "$VENDOR/root/usr/bin/xkbcomp" /tmp/bin/xkbcomp
 
-# Openbox menu + desktop entries for Chrome / Firefox / terminal
+# --- Launchers (same $HOME/.local/bin convention the API's APPS dict uses,
+# so /v1/apps/launch works identically to the Docker image) ----------------
+cat > "$HOME/.local/bin/google-chrome" <<EOF
+#!/bin/sh
+exec "$VENDOR/bin/google-chrome" "\$@"
+EOF
+cat > "$HOME/.local/bin/firefox" <<EOF
+#!/bin/sh
+exec "$VENDOR/bin/firefox" "\$@"
+EOF
+chmod +x "$HOME/.local/bin/google-chrome" "$HOME/.local/bin/firefox"
+export PATH="$HOME/.local/bin:$PATH"
+# NOTE: v2rayN is Docker-image only here (install.sh does not fetch it on
+# this path); /v1/apps/launch {"app":"v2rayn"} correctly answers 404
+# "not installed on this deployment" instead of crashing.
+
+# --- Desktop icons (pcmanfm --desktop) + Openbox menu ----------------------
+make_icon() { # file name exec icon categories
+  cat > "$HOME/Desktop/$1.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$2
+Exec=$3
+Icon=$4
+Terminal=false
+Categories=$5
+EOF
+  chmod +x "$HOME/Desktop/$1.desktop"
+}
+make_icon google-chrome "Google Chrome" "$HOME/.local/bin/google-chrome" \
+  "$VENDOR/chrome-root/opt/google/chrome/product_logo_128.png" "Network;WebBrowser;"
+make_icon firefox "Mozilla Firefox" "$HOME/.local/bin/firefox" \
+  "web-browser" "Network;WebBrowser;"
+make_icon xterm "Terminal" "xterm" "utilities-terminal" "System;TerminalEmulator;"
+
 cat > "$HOME/.config/openbox/menu.xml" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
   <menu id="root-menu" label="Desktop">
-    <item label="Google Chrome"><action name="Execute"><command>$VENDOR/bin/google-chrome</command></action></item>
-    <item label="Mozilla Firefox"><action name="Execute"><command>$VENDOR/bin/firefox</command></action></item>
+    <item label="Google Chrome"><action name="Execute"><command>$HOME/.local/bin/google-chrome</command></action></item>
+    <item label="Mozilla Firefox"><action name="Execute"><command>$HOME/.local/bin/firefox</command></action></item>
     <item label="Terminal"><action name="Execute"><command>xterm</command></action></item>
     <separator/>
     <item label="Reconfigure"><action name="Reconfigure"/></item>
   </menu>
 </openbox_menu>
 EOF
-for app in "google-chrome:Google Chrome" "firefox:Mozilla Firefox"; do
-  bin="${app%%:*}"; name="${app#*:}"
-  cat > "$HOME/Desktop/$bin.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=$name
-Exec=$VENDOR/bin/$bin
-Terminal=false
-Categories=Network;WebBrowser;
+
+cat > "$HOME/.config/libfm/libfm.conf" <<'EOF'
+[config]
+single_click=0
+quick_exec=1
 EOF
-  chmod +x "$HOME/Desktop/$bin.desktop"
-done
+cat > "$HOME/.config/pcmanfm/default/desktop-items-0.conf" <<'EOF'
+[*]
+wallpaper_mode=color
+wallpaper_common=1
+desktop_bg=#1e3a5f
+desktop_fg=#ffffff
+desktop_shadow=#000000
+show_wm_menu=1
+sort=mtime;ascending;
+show_documents=0
+show_trash=0
+show_mounts=0
+EOF
+cat > "$HOME/.config/pcmanfm/default/pcmanfm.conf" <<'EOF'
+[config]
+bm_open_method=0
+[volume]
+mount_on_startup=0
+mount_removable=0
+autorun=0
+[ui]
+always_show_tabs=0
+max_tab_chars=32
+win_width=900
+win_height=600
+EOF
+
+# Same tint2rc shipped for the Docker image (TC only: no systray/launcher,
+# task_icon=0 — those segfault tint2 on Altare's no_new_privileges sandbox).
+mkdir -p "$HOME/.config/tint2"
+cp -f "$ROOT/tint2rc" "$HOME/.config/tint2/tint2rc"
 
 PIDS=()
 cleanup() { kill "${PIDS[@]}" 2>/dev/null || true; }
@@ -66,44 +143,99 @@ start_xvfb() {
   PIDS+=($!)
 }
 start_openbox() { openbox & PIDS+=($!); }
+start_desktop_icons() { pcmanfm --desktop >/dev/null 2>&1 & PIDS+=($!); }
+start_taskbar() { tint2 >>/tmp/tint2.log 2>&1 & PIDS+=($!); }
+start_audio() {
+  # Same PipeWire user-mode null-sink stack as the Docker image: no
+  # wireplumber, no system D-Bus, no root needed.
+  "$ROOT/helo-audio.sh" >>/tmp/helo-audio.log 2>&1 &
+  PIDS+=($!)
+  for i in 1 2 3 4 5 6 7 8 9 10; do pactl info >/dev/null 2>&1 && break; sleep 1; done
+}
 start_x11vnc() {
-  x11vnc -storepasswd "$DESKTOP_PASSWORD" /tmp/vncpass >/dev/null 2>&1
+  umask 077
+  if [ -n "${DESKTOP_VIEW_PASSWORD:-}" ]; then
+    printf '%s\n__BEGIN_VIEWONLY__\n%s\n' "$DESKTOP_PASSWORD" "$DESKTOP_VIEW_PASSWORD" > /tmp/vncpass
+  else
+    printf '%s\n' "$DESKTOP_PASSWORD" > /tmp/vncpass
+  fi
   chmod 600 /tmp/vncpass
-  x11vnc -display :99 -rfbauth /tmp/vncpass -localhost -forever \
-    -shared -noxdamage -quiet &
+  x11vnc -display :99 -passwdfile rm:/tmp/vncpass -localhost -forever \
+    -shared -noxdamage -ping 15 -quiet &
   PIDS+=($!)
 }
 
 echo "[start] Xvfb :99 1280x800"
 start_xvfb
 sleep 2
-# session dbus (browsers like it; optional)
 if command -v dbus-daemon >/dev/null 2>&1; then
   DBUS_SESSION_BUS_ADDRESS="$(dbus-daemon --session --fork --print-address 2>/dev/null || true)"
   [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && export DBUS_SESSION_BUS_ADDRESS
 fi
-echo "[start] Openbox"
+echo "[start] Openbox + desktop icons (pcmanfm) + taskbar (tint2)"
 start_openbox
 sleep 1
-echo "[start] x11vnc localhost:5900 (password auth)"
+start_desktop_icons
+start_taskbar
+echo "[start] x11vnc localhost:5900 (password auth; view-only if DESKTOP_VIEW_PASSWORD set)"
 start_x11vnc
 sleep 1
+echo "[start] PipeWire null sink (Chrome output capture via API)"
+start_audio
 echo "[start] Google Chrome"
-"$VENDOR/bin/google-chrome" about:blank >/dev/null 2>&1 &
+"$HOME/.local/bin/google-chrome" about:blank >/dev/null 2>&1 &
 PIDS+=($!)
 
-echo "[start] noVNC on 0.0.0.0:$PORT"
+# noVNC stays on an internal port; the API (below) owns $PORT and proxies
+# everything that isn't /v1/* to it — same split as the Docker image.
+echo "[start] noVNC upstream 127.0.0.1:6081, API+proxy on 0.0.0.0:$PORT"
 python3 -m websockify --web "$VENDOR/root/usr/share/novnc" \
-  "0.0.0.0:$PORT" localhost:5900 &
+  "127.0.0.1:6081" localhost:5900 &
 WS_PID=$!
 PIDS+=($WS_PID)
+sleep 1
+PORT="$PORT" HOME="$HOME" python3 "$ROOT/api.py" &
+API_PID=$!
+PIDS+=($API_PID)
 
-# simple supervision: restart desktop pieces if they die, exit if websockify dies
-while kill -0 "$WS_PID" 2>/dev/null; do
+# Supervision with backoff, same pattern as docker-entrypoint.sh: restart
+# desktop pieces if they die; exit if websockify or the API dies.
+declare -A RESTART_AT=() RESTART_DELAY=() FAIL_COUNT=() GAVE_UP=()
+supervise() { # name check-command start-function
+  local name="$1" check="$2" starter="$3" now delay
+  if eval "$check" >/dev/null 2>&1; then
+    RESTART_DELAY[$name]=5; FAIL_COUNT[$name]=0
+    return 0
+  fi
+  if [ "${GAVE_UP[$name]:-0}" = 1 ]; then return 0; fi
+  now=$(date +%s)
+  if [ "$now" -lt "${RESTART_AT[$name]:-0}" ]; then
+    return 0
+  fi
+  FAIL_COUNT[$name]=$(( ${FAIL_COUNT[$name]:-0} + 1 ))
+  if [ "${FAIL_COUNT[$name]}" -gt 6 ]; then
+    echo "[start] $name keeps dying; giving up (logged once, no restart loop)"
+    GAVE_UP[$name]=1
+    return 0
+  fi
+  delay="${RESTART_DELAY[$name]:-5}"
+  echo "[start] $name died, restarting (backoff ${delay}s)"
+  "$starter"
+  RESTART_AT[$name]=$((now + delay))
+  delay=$((delay * 2)); [ "$delay" -gt 60 ] && delay=60
+  RESTART_DELAY[$name]=$delay
+}
+while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
   sleep 5
-  pgrep -f "Xvfb-patched :99" >/dev/null || { echo "[start] Xvfb died, restarting"; start_xvfb; sleep 2; start_openbox; start_x11vnc; }
-  pgrep -x openbox >/dev/null || { echo "[start] Openbox died, restarting"; start_openbox; }
-  pgrep -x x11vnc >/dev/null || { echo "[start] x11vnc died, restarting"; start_x11vnc; }
+  if ! pgrep -f "Xvfb-patched :99" >/dev/null; then
+    echo "[start] Xvfb died, restarting stack"
+    start_xvfb; sleep 2; start_openbox; start_desktop_icons; start_taskbar; start_x11vnc
+  fi
+  supervise Openbox 'pgrep -x openbox' start_openbox
+  supervise pcmanfm 'pgrep -x pcmanfm' start_desktop_icons
+  supervise tint2 'pgrep -x tint2' start_taskbar
+  supervise PipeWire 'pactl info' start_audio
+  supervise x11vnc 'pgrep -x x11vnc' start_x11vnc
 done
-echo "[start] websockify exited" >&2
+echo "[start] websockify/API exited" >&2
 exit 1

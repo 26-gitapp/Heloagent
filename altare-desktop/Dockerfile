@@ -100,7 +100,7 @@ RUN test -f /opt/google/chrome/product_logo_128.png \
          pactl info >/dev/null || { echo "pactl FAILED"; cat /tmp/pulse-test.log; exit 1; }; \
          pactl list short sinks | grep -q helo || { echo "null sink missing"; cat /tmp/pulse-test.log; exit 1; }; \
          HASH="$(openssl passwd -6 1234)"; sudo -n usermod -p "$HASH" desktop; \
-         sudo -n python3 -c 'import crypt,subprocess,sys; s=subprocess.check_output(["getent","shadow","desktop"]).decode().split(":")[1]; sys.exit(0 if crypt.crypt("1234",s)==s else 1)' || { echo "weak sudo password FAILED"; exit 1; }; \
+         sudo -n python3 -c "import crypt,subprocess,sys; s=subprocess.check_output([\"getent\",\"shadow\",\"desktop\"]).decode().split(\":\")[1]; sys.exit(0 if crypt.crypt(\"1234\",s)==s else 1)" || { echo "weak sudo password FAILED"; exit 1; }; \
          echo "smoke test OK: tint2+pulse alive 10s, system dbus, helo sink, weak sudo password"; \
          kill $TINT $PULSE $XVFB 2>/dev/null; true' \
     && rm -rf /tmp/xdg-test /home/desktop/.cache

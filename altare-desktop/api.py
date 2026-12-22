@@ -33,7 +33,6 @@ LOCK = threading.Lock()
 APPS = {
     "chrome": [str(HOME / ".local/bin/google-chrome")],
     "google-chrome": [str(HOME / ".local/bin/google-chrome")],
-    "firefox": [str(HOME / ".local/bin/firefox")],
     "v2rayn": [str(HOME / ".local/bin/v2rayn")],
     "files": ["pcmanfm", str(HOME)],
     "pcmanfm": ["pcmanfm", str(HOME)],
@@ -171,6 +170,7 @@ def openapi():
     S = {"type": "string"}; I = {"type": "integer"}; B = {"type": "boolean"}
     paths["/v1/health"] = op("Health check (no auth)")
     paths["/v1/openapi.json"] = op("This OpenAPI 3.1 document")
+    paths["/v1/auth/check"] = op("Verify your token works; returns a masked preview/fingerprint only")
     paths["/v1/status"] = op("Device status: OS, disk, memory, network, uptime")
     paths["/v1/screen/screenshot"] = op("Screenshot PNG (base64), on request only")
     paths["/v1/screen/ocr"] = op("OCR of current screen", "post", {})
@@ -181,7 +181,7 @@ def openapi():
     paths["/v1/clipboard"] = {**op("Get clipboard"), **op("Set clipboard", "post", {"text": S})}
     paths["/v1/apps"] = op("List launchable apps")
     paths["/v1/apps/launch"] = op(
-        "Launch app: chrome|firefox|files|terminal (+v2rayn on the Docker image)",
+        "Launch app: chrome|files|terminal (+v2rayn on the Docker image)",
         "post", {"app": S})
     paths["/v1/apps/close"] = op("Close app by name or pid (confirm)", "post", {"app": S, "pid": I, "confirm": B})
     paths["/v1/processes"] = op("List processes")
@@ -222,6 +222,12 @@ class ApiError(Exception):
     def __init__(self, code, msg):
         self.code, self.msg = code, msg
 
+def api_token():
+    # Centralized, stripped read of API_TOKEN so "is the API enabled" and
+    # "does this token match" can never disagree over invisible whitespace
+    # pasted into a hosting panel's Variables box.
+    return os.environ.get("API_TOKEN", "").strip()
+
 def need_confirm(body):
     if body.get("confirm") is not True:
         raise ApiError(409, "confirmation required: resend with confirm:true")
@@ -230,6 +236,16 @@ def handle(method, path, query, body):
     q = {k: v[0] for k, v in query.items()}
     if path == "/v1/openapi.json":
         return openapi()
+    if path == "/v1/auth/check":
+        # Reaching this at all already proves your bearer token matched
+        # (route() 401s before handle() is called otherwise). Returns a
+        # masked preview + one-way fingerprint of the *server's* token so
+        # you can compare against what you intended to set, without this
+        # response — or any log — ever containing the real secret.
+        tok = api_token()
+        preview = f"{tok[:2]}…{tok[-2:]}" if len(tok) > 6 else "*" * len(tok)
+        return {"authenticated": True, "token_length": len(tok), "token_preview": preview,
+                "token_fingerprint_sha256_8": hashlib.sha256(tok.encode()).hexdigest()[:8]}
     if path == "/v1/status":
         du = shutil.disk_usage(HOME)
         mem = {}
@@ -239,7 +255,7 @@ def handle(method, path, query, body):
         return {"up": True, "os": platform.platform(), "uptime_s": int(time.time() - START),
                 "disk": {"total": du.total, "free": du.free}, "memory": mem,
                 "network": {"addresses": ips.split()}, "display": "1280x800",
-                "api_enabled": bool(os.environ.get("API_TOKEN"))}
+                "api_enabled": bool(api_token())}
     if path == "/v1/audio/status":
         rc, sinks, _ = run(["pactl", "list", "short", "sinks"])
         _, default, _ = run(["pactl", "get-default-sink"])
@@ -354,7 +370,6 @@ def handle(method, path, query, body):
             os.kill(int(body["pid"]), 15); return {"closed_pid": int(body["pid"])}
         app = str(body.get("app", "")).lower()
         pattern = {"chrome": "google-chrome", "google-chrome": "google-chrome",
-                   "firefox": "firefox",
                    "v2rayn": "v2rayN", "files": "pcmanfm", "pcmanfm": "pcmanfm",
                    "terminal": "xterm", "xterm": "xterm"}.get(app)
         if not pattern:
@@ -557,14 +572,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
     def auth_ok(self):
-        token = os.environ.get("API_TOKEN", "")
+        token = api_token()
         if not token:
             return False
         exp = os.environ.get("API_TOKEN_EXPIRES", "")
         if exp and time.time() > float(exp):
             return False
-        given = self.headers.get("Authorization", "")
-        return given.startswith("Bearer ") and hmac.compare_digest(given[7:], token)
+        given = self.headers.get("Authorization", "").strip()
+        return given.startswith("Bearer ") and hmac.compare_digest(given[7:].strip(), token)
     def rate_ok(self):
         now = time.time()
         with LOCK:
@@ -585,8 +600,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(429, "rate limit")
             if parsed.path == "/v1/health":
                 return self.send_json(200, {"request_id": req_id, "ok": True,
-                    "result": {"status": "up", "api_enabled": bool(os.environ.get("API_TOKEN"))}})
-            if not os.environ.get("API_TOKEN"):
+                    "result": {"status": "up", "api_enabled": bool(api_token())}})
+            if not api_token():
                 raise ApiError(503, "API disabled: set API_TOKEN env var")
             if not self.auth_ok():
                 raise ApiError(401, "unauthorized")
@@ -673,5 +688,19 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
 if __name__ == "__main__":
-    print(f"[api] listening 0.0.0.0:{PORT} api_enabled={bool(os.environ.get('API_TOKEN'))}", flush=True)
+    _tok = api_token()
+    if _tok:
+        # Never print the real token (it must stay secret — see the privacy
+        # requirements this project was built against). Enough to catch a
+        # copy-paste mistake (truncated/extra char/whitespace) without ever
+        # revealing the secret: length, first/last 2 chars, and a one-way
+        # fingerprint (sha256, truncated) you can compare across deploys
+        # without ever comparing the real value anywhere.
+        _preview = f"{_tok[:2]}…{_tok[-2:]}" if len(_tok) > 6 else "*" * len(_tok)
+        _fp = hashlib.sha256(_tok.encode()).hexdigest()[:8]
+        print(f"[api] API_TOKEN set: {len(_tok)} chars, preview={_preview}, "
+              f"fingerprint={_fp} (never the full token)", flush=True)
+    else:
+        print("[api] API_TOKEN not set: API disabled (503 on /v1/*), only noVNC served", flush=True)
+    print(f"[api] listening 0.0.0.0:{PORT} api_enabled={bool(_tok)}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

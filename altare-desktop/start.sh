@@ -53,11 +53,7 @@ cat > "$HOME/.local/bin/google-chrome" <<EOF
 #!/bin/sh
 exec "$VENDOR/bin/google-chrome" "\$@"
 EOF
-cat > "$HOME/.local/bin/firefox" <<EOF
-#!/bin/sh
-exec "$VENDOR/bin/firefox" "\$@"
-EOF
-chmod +x "$HOME/.local/bin/google-chrome" "$HOME/.local/bin/firefox"
+chmod +x "$HOME/.local/bin/google-chrome"
 export PATH="$HOME/.local/bin:$PATH"
 # NOTE: v2rayN is Docker-image only here (install.sh does not fetch it on
 # this path); /v1/apps/launch {"app":"v2rayn"} correctly answers 404
@@ -78,8 +74,6 @@ EOF
 }
 make_icon google-chrome "Google Chrome" "$HOME/.local/bin/google-chrome" \
   "$VENDOR/chrome-root/opt/google/chrome/product_logo_128.png" "Network;WebBrowser;"
-make_icon firefox "Mozilla Firefox" "$HOME/.local/bin/firefox" \
-  "web-browser" "Network;WebBrowser;"
 make_icon xterm "Terminal" "xterm" "utilities-terminal" "System;TerminalEmulator;"
 
 cat > "$HOME/.config/openbox/menu.xml" <<EOF
@@ -87,7 +81,6 @@ cat > "$HOME/.config/openbox/menu.xml" <<EOF
 <openbox_menu xmlns="http://openbox.org/3.4/menu">
   <menu id="root-menu" label="Desktop">
     <item label="Google Chrome"><action name="Execute"><command>$HOME/.local/bin/google-chrome</command></action></item>
-    <item label="Mozilla Firefox"><action name="Execute"><command>$HOME/.local/bin/firefox</command></action></item>
     <item label="Terminal"><action name="Execute"><command>xterm</command></action></item>
     <separator/>
     <item label="Reconfigure"><action name="Reconfigure"/></item>
@@ -220,6 +213,10 @@ supervise() { # name check-command start-function
   fi
   delay="${RESTART_DELAY[$name]:-5}"
   echo "[start] $name died, restarting (backoff ${delay}s)"
+  case "$name" in
+    tint2) tail -n 5 /tmp/tint2.log 2>/dev/null | sed 's/^/[tint2] /' ;;
+    PipeWire) tail -n 80 /tmp/helo-audio.log 2>/dev/null | sed 's/^/[audio] /' ;;
+  esac
   "$starter"
   RESTART_AT[$name]=$((now + delay))
   delay=$((delay * 2)); [ "$delay" -gt 60 ] && delay=60

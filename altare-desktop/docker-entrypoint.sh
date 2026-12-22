@@ -304,7 +304,7 @@ supervise() { # name check-command start-function
   echo "[desktop] $name died, restarting (backoff ${delay}s)"
   case "$name" in
     tint2) tail -n 5 /tmp/tint2.log 2>/dev/null | sed 's/^/[tint2] /' ;;
-    PipeWire) tail -n 5 /tmp/helo-audio.log 2>/dev/null | sed 's/^/[audio] /' ;;
+    PipeWire) tail -n 80 /tmp/helo-audio.log 2>/dev/null | sed 's/^/[audio] /' ;;
   esac
   "$starter"
   RESTART_AT[$name]=$((now + delay))

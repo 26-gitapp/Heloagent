@@ -54,6 +54,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+# Truncate so a failure dump below is from THIS attempt only — the previous
+# "tail -n 5" was easy to misread as the live error when it was actually
+# whatever the earliest attempt happened to leave behind.
+: > /tmp/pipewire.log
+: > /tmp/pipewire-pulse.log
+
 pipewire >>/tmp/pipewire.log 2>&1 & PIDS+=($!)
 for i in $(seq 1 20); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep 0.5; done
 pipewire-pulse >>/tmp/pipewire-pulse.log 2>&1 & PIDS+=($!)
@@ -65,7 +71,10 @@ for i in $(seq 1 30); do
 done
 if [ "$ok" != 1 ]; then
   echo "[audio] pipewire-pulse did not come up" >&2
-  tail -n 5 /tmp/pipewire.log /tmp/pipewire-pulse.log >&2 2>/dev/null
+  echo "[audio] ---- pipewire.log (this attempt) ----" >&2
+  tail -n 60 /tmp/pipewire.log >&2 2>/dev/null
+  echo "[audio] ---- pipewire-pulse.log (this attempt) ----" >&2
+  tail -n 60 /tmp/pipewire-pulse.log >&2 2>/dev/null
   exit 1
 fi
 if ! pactl list short sinks 2>/dev/null | grep -qw helo; then

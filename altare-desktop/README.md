@@ -1,13 +1,13 @@
 # Helo Desktop — Chrome + v2rayN in your browser
 
-A lightweight Linux desktop (Xvfb + Openbox) with **original Google Chrome**
-and **original Mozilla Firefox**, served through noVNC. Built for Altare
+A lightweight Linux desktop (Xvfb + Openbox) with **original Google Chrome**,
+served through noVNC. Built for Altare
 App Hosting from GitHub (no Dockerfile): `install.sh` downloads .debs and
-the official Chrome/Firefox builds and extracts them under `vendor/`
+the official Chrome build and extracts it under `vendor/`
 (no root needed); `start.sh` runs the desktop and serves noVNC on `$PORT`.
 
-Right-click the desktop for the menu: Google Chrome, Mozilla Firefox,
-Terminal. Chrome autostarts.
+Right-click the desktop for the menu: Google Chrome, Terminal. Chrome
+autostarts.
 
 ## Docker image (recommended for Altare Docker Apps)
 
@@ -78,7 +78,7 @@ Environment variables (**Settings → Variables**):
 This path now runs the same desktop (taskbar, desktop icons, PipeWire
 audio) and the same REST API as the Docker image, with one exception:
 **v2rayN is Docker-image only** here — `install.sh` on this path only
-fetches Chrome + Firefox, so `/v1/apps/launch {"app":"v2rayn"}` correctly
+fetches Chrome, so `/v1/apps/launch {"app":"v2rayn"}` correctly
 answers 404 "not installed on this deployment" instead of a raw error.
 Use the Docker image if you need v2rayN.
 
@@ -104,7 +104,7 @@ Taskbar: left-click a task to restore/minimize, right-click closes it.
 
 ## Limitations
 
-- Install downloads ~600 MB–1 GB (Chrome, Firefox, .deb closure — now also
+- Install downloads ~600 MB–1 GB (Chrome, .deb closure — now also
   including pcmanfm, tint2, PipeWire, wmctrl/xdotool/scrot/xclip/tesseract
   so the taskbar, desktop icons, audio, and REST API all work on this path
   too) and `vendor/` is roughly 1.5–2.5 GB on disk. First deploy/build can take

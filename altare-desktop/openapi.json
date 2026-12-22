@@ -43,6 +43,16 @@
         }
       }
     },
+    "/v1/auth/check": {
+      "get": {
+        "summary": "Verify your token works; returns a masked preview/fingerprint only",
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
+      }
+    },
     "/v1/status": {
       "get": {
         "summary": "Device status: OS, disk, memory, network, uptime",
@@ -199,7 +209,7 @@
     },
     "/v1/apps/launch": {
       "post": {
-        "summary": "Launch app: chrome|v2rayn|files|terminal",
+        "summary": "Launch app: chrome|files|terminal (+v2rayn on the Docker image)",
         "responses": {
           "200": {
             "description": "ok"

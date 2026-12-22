@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Altare desktop installer: no root needed.
-# Downloads Ubuntu/Debian .debs + Google Chrome + Mozilla Firefox and
+# Downloads Ubuntu/Debian .debs + Google Chrome and
 # extracts everything under ./vendor/. Idempotent: re-running skips
 # downloads that already exist.
 set -euo pipefail
@@ -137,19 +137,6 @@ chmod -R u+w "$VENDOR/chrome-root" 2>/dev/null || true
 [ -x "$VENDOR/chrome-root/opt/google/chrome/chrome" ] \
   || { echo "[install] ERROR: chrome binary missing after extract" >&2; exit 1; }
 
-# ---------- Mozilla Firefox (original) ----------
-FF_TAR="$VENDOR/firefox.tar.xz"
-if [ ! -s "$FF_TAR" ]; then
-  log "downloading Mozilla Firefox..."
-  curl -fL --retry 3 -o "$FF_TAR" \
-    "https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64&lang=en-US"
-fi
-if [ ! -x "$VENDOR/firefox/firefox" ]; then
-  tar -xJf "$FF_TAR" -C "$VENDOR"
-fi
-[ -x "$VENDOR/firefox/firefox" ] \
-  || { echo "[install] ERROR: firefox binary missing after extract" >&2; exit 1; }
-
 # ---------- websockify (pip, into vendor) ----------
 if [ ! -d "$VENDOR/pylib/websockify" ]; then
   log "installing websockify..."
@@ -196,18 +183,10 @@ exec "$VENDOR/chrome-root/opt/google/chrome/chrome" \\
   --no-sandbox --disable-dev-shm-usage --disable-gpu \\
   --user-data-dir="$VENDOR/home/.config/google-chrome" "\$@"
 EOF
-cat > "$VENDOR/bin/firefox" <<EOF
-#!/usr/bin/env bash
-source "$VENDOR/env.sh"
-exec "$VENDOR/firefox/firefox" --no-remote \\
-  -profile "$VENDOR/home/.mozilla/firefox-profile" "\$@"
-EOF
-chmod +x "$VENDOR/bin/google-chrome" "$VENDOR/bin/firefox"
-mkdir -p "$VENDOR/home/.mozilla/firefox-profile"
+chmod +x "$VENDOR/bin/google-chrome"
 
 # Free disk: drop download caches/archives (re-running install re-downloads).
-rm -rf "$DEBS" "$VENDOR/apt" "$CHROME_DEB" "$FF_TAR"
+rm -rf "$DEBS" "$VENDOR/apt" "$CHROME_DEB"
 log "done. vendor size: $(du -sh "$VENDOR" | cut -f1)"
 source "$VENDOR/env.sh"
 "$VENDOR/bin/google-chrome" --version || log "WARN: chrome --version failed"
-"$VENDOR/bin/firefox" --version || log "WARN: firefox --version failed"

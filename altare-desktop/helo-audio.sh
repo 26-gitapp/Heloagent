@@ -62,15 +62,23 @@ trap cleanup EXIT INT TERM
 # default.pa, so nothing dbus/bluetooth/rtp/x11-bell related is ever
 # loaded -- there is no D-Bus dependency left to fail.
 cat > "$XDG_RUNTIME_DIR/helo-pulse.pa" <<EOF
-load-module module-native-protocol-unix socket=$XDG_RUNTIME_DIR/pulse/native auth-anonymous=1
+load-module module-native-protocol-unix socket=$XDG_RUNTIME_DIR/pulse/native auth-anonymous=yes auth-cookie-enabled=no
 load-module module-null-sink sink_name=helo sink_properties=device.description=Helo
 set-default-sink helo
 set-default-source helo.monitor
 EOF
 
+# --disable-shm (a real, documented flag, unlike the two D-Bus options
+ # tried and removed earlier): the native protocol uses shared memory by
+# default, and "Connection terminated" right after a successful connect
+# (confirmed via the real client error below) is the classic symptom of
+# an SHM negotiation failing -- plausible here since the exact same image
+# works fine on a plain Lightsail VM but not on Altare's more restricted
+# sandbox. Falls back to plain socket I/O, which is slower but doesn't
+# depend on SHM/memfd being available at all.
 : > /tmp/pulseaudio.log
 pulseaudio --daemonize=no -n -F "$XDG_RUNTIME_DIR/helo-pulse.pa" \
-  --exit-idle-time=-1 --disallow-exit=1 --use-pid-file=no \
+  --exit-idle-time=-1 --disallow-exit=1 --use-pid-file=no --disable-shm=yes \
   --log-target=file:/tmp/pulseaudio.log \
   >>/tmp/pulseaudio.log 2>&1 &
 PA_PID=$!

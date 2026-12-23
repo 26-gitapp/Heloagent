@@ -233,6 +233,15 @@ Protocol instead (see the audio note above for why).
 
 
 ## Taskbar / audio notes (2026-12-23)
+- Chrome's profile lives at `~/.config/google-chrome-cdp`, not the OS
+  default `~/.config/google-chrome`. Since Chrome 136, `--remote-debugging-port`
+  is silently ignored whenever it targets Chrome's recognized *default*
+  data directory — a deliberate security change (prevents malware reading
+  real cookies over an unauthenticated localhost port), not reversible by
+  any flag. Our directory used to be exactly that default path, so the API
+  (CDP), `/v1/audio/record`, and every `/v1/browser/*` endpoint silently
+  never worked. Renaming the profile directory is the fix; it does mean a
+  fresh Chrome profile (no migration of whatever was in the old path).
 - Taskbar is tint2 with `panel_items = TC` (taskbar+clock, no launcher,
   no task icons): launcher/icon-cache paths segfault tint2 on Altare.
   Launch apps from desktop icons. Left-click task = restore/minimize,

@@ -182,7 +182,7 @@ source "$VENDOR/env.sh"
 exec "$VENDOR/chrome-root/opt/google/chrome/chrome" \\
   --no-sandbox --disable-dev-shm-usage --disable-gpu --no-first-run \\
   --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1 \\
-  --user-data-dir="$VENDOR/home/.config/google-chrome" "\$@"
+  --user-data-dir="$VENDOR/home/.config/google-chrome-cdp" "\$@"
 EOF
 chmod +x "$VENDOR/bin/google-chrome"
 

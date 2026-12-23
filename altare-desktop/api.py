@@ -28,7 +28,7 @@ from urllib.parse import urlparse, parse_qs, quote
 HOME = Path(os.environ.get("HOME", "/home/desktop")).resolve()
 PORT = int(os.environ.get("PORT", "6080"))
 VNC_UPSTREAM = ("127.0.0.1", 6081)
-CDP_PROFILE_DIR = HOME / ".config/google-chrome"
+CDP_PROFILE_DIR = HOME / ".config/google-chrome-cdp"
 
 def cdp_base():
     # Chrome silently picks a different port than --remote-debugging-port

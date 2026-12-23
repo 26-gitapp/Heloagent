@@ -47,7 +47,7 @@ echo "[desktop] uid=$(id -u) home=$(ls -ld "$HOME" 2>/dev/null | awk '{print $1,
 # so it always relaunches after being closed.
 cat > "$HOME/.local/bin/google-chrome" <<'EOF'
 #!/bin/sh
-PROFILE="$HOME/.config/google-chrome"
+PROFILE="$HOME/.config/google-chrome-cdp"
 mkdir -p "$PROFILE"
 if ! pgrep -f -- "--user-data-dir=$PROFILE" >/dev/null 2>&1; then
   rm -f "$PROFILE/SingletonLock" "$PROFILE/SingletonSocket" "$PROFILE/SingletonCookie" \
@@ -261,10 +261,10 @@ sleep 1
 echo "[desktop] Google Chrome"
 start_chrome
 for i in $(seq 1 15); do
-  [ -s "$HOME/.config/google-chrome/DevToolsActivePort" ] && break
+  [ -s "$HOME/.config/google-chrome-cdp/DevToolsActivePort" ] && break
   sleep 1
 done
-if [ ! -s "$HOME/.config/google-chrome/DevToolsActivePort" ]; then
+if [ ! -s "$HOME/.config/google-chrome-cdp/DevToolsActivePort" ]; then
   # One single, serialized recovery: this is NOT a retry loop (a
   # periodic "restart on CDP failure" supervisor entry used to call
   # start_chrome() repeatedly, which stacked up to 7 chrome processes
@@ -274,18 +274,18 @@ if [ ! -s "$HOME/.config/google-chrome/DevToolsActivePort" ]; then
   # once more, is the safe way to recover from that contention).
   echo "[desktop] Chrome's DevToolsActivePort never appeared; clearing locks and retrying once" >&2
   tail -n 40 /tmp/chrome.log 2>/dev/null | sed 's/^/[chrome] /' >&2
-  pkill -f -- "--user-data-dir=$HOME/.config/google-chrome" 2>/dev/null || true
+  pkill -f -- "--user-data-dir=$HOME/.config/google-chrome-cdp" 2>/dev/null || true
   sleep 2
-  rm -f "$HOME/.config/google-chrome/SingletonLock" \
-        "$HOME/.config/google-chrome/SingletonSocket" \
-        "$HOME/.config/google-chrome/SingletonCookie" \
-        "$HOME/.config/google-chrome/DevToolsActivePort"
+  rm -f "$HOME/.config/google-chrome-cdp/SingletonLock" \
+        "$HOME/.config/google-chrome-cdp/SingletonSocket" \
+        "$HOME/.config/google-chrome-cdp/SingletonCookie" \
+        "$HOME/.config/google-chrome-cdp/DevToolsActivePort"
   start_chrome
   for i in $(seq 1 15); do
-    [ -s "$HOME/.config/google-chrome/DevToolsActivePort" ] && break
+    [ -s "$HOME/.config/google-chrome-cdp/DevToolsActivePort" ] && break
     sleep 1
   done
-  if [ ! -s "$HOME/.config/google-chrome/DevToolsActivePort" ]; then
+  if [ ! -s "$HOME/.config/google-chrome-cdp/DevToolsActivePort" ]; then
     echo "[desktop] WARNING: Chrome's CDP still not up after one clean retry; chrome.log tail:" >&2
     tail -n 40 /tmp/chrome.log 2>/dev/null | sed 's/^/[chrome] /' >&2
   fi
@@ -342,11 +342,11 @@ while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
     # Chrome's X connection died with Xvfb; its own process may already be
     # gone or now orphaned on a dead display. Clear its locks (same as the
     # wrapper does when nothing is running) and start one fresh instance.
-    pkill -f -- "--user-data-dir=$HOME/.config/google-chrome" 2>/dev/null || true
-    rm -f "$HOME/.config/google-chrome/SingletonLock" \
-          "$HOME/.config/google-chrome/SingletonSocket" \
-          "$HOME/.config/google-chrome/SingletonCookie" \
-          "$HOME/.config/google-chrome/DevToolsActivePort"
+    pkill -f -- "--user-data-dir=$HOME/.config/google-chrome-cdp" 2>/dev/null || true
+    rm -f "$HOME/.config/google-chrome-cdp/SingletonLock" \
+          "$HOME/.config/google-chrome-cdp/SingletonSocket" \
+          "$HOME/.config/google-chrome-cdp/SingletonCookie" \
+          "$HOME/.config/google-chrome-cdp/DevToolsActivePort"
     start_chrome
   fi
   supervise Openbox 'pgrep -x openbox' start_openbox

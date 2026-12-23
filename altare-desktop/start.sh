@@ -46,7 +46,7 @@ ln -sf "$VENDOR/root/usr/bin/xkbcomp" /tmp/bin/xkbcomp
 # so /v1/apps/launch works identically to the Docker image) ----------------
 cat > "$HOME/.local/bin/google-chrome" <<EOF
 #!/bin/sh
-PROFILE="$VENDOR/home/.config/google-chrome"
+PROFILE="$VENDOR/home/.config/google-chrome-cdp"
 if ! pgrep -f -- "--user-data-dir=\$PROFILE" >/dev/null 2>&1; then
   rm -f "\$PROFILE/SingletonLock" "\$PROFILE/SingletonSocket" "\$PROFILE/SingletonCookie" \\
         "\$PROFILE/DevToolsActivePort"
@@ -177,10 +177,10 @@ sleep 1
 echo "[start] Google Chrome"
 start_chrome
 for i in $(seq 1 15); do
-  [ -s "$VENDOR/home/.config/google-chrome/DevToolsActivePort" ] && break
+  [ -s "$VENDOR/home/.config/google-chrome-cdp/DevToolsActivePort" ] && break
   sleep 1
 done
-if [ ! -s "$VENDOR/home/.config/google-chrome/DevToolsActivePort" ]; then
+if [ ! -s "$VENDOR/home/.config/google-chrome-cdp/DevToolsActivePort" ]; then
   # One single, serialized recovery, not a retry loop -- a periodic
   # "restart on CDP failure" supervisor entry here previously stacked up
   # several chrome processes fighting over the same profile lock, since
@@ -188,18 +188,18 @@ if [ ! -s "$VENDOR/home/.config/google-chrome/DevToolsActivePort" ]; then
   # clear every lock ourselves, once, then try exactly once more.
   echo "[start] Chrome's DevToolsActivePort never appeared; clearing locks and retrying once" >&2
   tail -n 40 /tmp/chrome.log 2>/dev/null | sed 's/^/[chrome] /' >&2
-  pkill -f -- "--user-data-dir=$VENDOR/home/.config/google-chrome" 2>/dev/null || true
+  pkill -f -- "--user-data-dir=$VENDOR/home/.config/google-chrome-cdp" 2>/dev/null || true
   sleep 2
-  rm -f "$VENDOR/home/.config/google-chrome/SingletonLock" \
-        "$VENDOR/home/.config/google-chrome/SingletonSocket" \
-        "$VENDOR/home/.config/google-chrome/SingletonCookie" \
-        "$VENDOR/home/.config/google-chrome/DevToolsActivePort"
+  rm -f "$VENDOR/home/.config/google-chrome-cdp/SingletonLock" \
+        "$VENDOR/home/.config/google-chrome-cdp/SingletonSocket" \
+        "$VENDOR/home/.config/google-chrome-cdp/SingletonCookie" \
+        "$VENDOR/home/.config/google-chrome-cdp/DevToolsActivePort"
   start_chrome
   for i in $(seq 1 15); do
-    [ -s "$VENDOR/home/.config/google-chrome/DevToolsActivePort" ] && break
+    [ -s "$VENDOR/home/.config/google-chrome-cdp/DevToolsActivePort" ] && break
     sleep 1
   done
-  if [ ! -s "$VENDOR/home/.config/google-chrome/DevToolsActivePort" ]; then
+  if [ ! -s "$VENDOR/home/.config/google-chrome-cdp/DevToolsActivePort" ]; then
     echo "[start] WARNING: Chrome's CDP still not up after one clean retry; chrome.log tail:" >&2
     tail -n 40 /tmp/chrome.log 2>/dev/null | sed 's/^/[chrome] /' >&2
   fi
@@ -252,11 +252,11 @@ while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
   if ! pgrep -f "Xvfb-patched :99" >/dev/null; then
     echo "[start] Xvfb died, restarting stack"
     start_xvfb; sleep 2; start_openbox; start_desktop_icons; start_taskbar; start_x11vnc
-    pkill -f -- "--user-data-dir=$VENDOR/home/.config/google-chrome" 2>/dev/null || true
-    rm -f "$VENDOR/home/.config/google-chrome/SingletonLock" \
-          "$VENDOR/home/.config/google-chrome/SingletonSocket" \
-          "$VENDOR/home/.config/google-chrome/SingletonCookie" \
-          "$VENDOR/home/.config/google-chrome/DevToolsActivePort"
+    pkill -f -- "--user-data-dir=$VENDOR/home/.config/google-chrome-cdp" 2>/dev/null || true
+    rm -f "$VENDOR/home/.config/google-chrome-cdp/SingletonLock" \
+          "$VENDOR/home/.config/google-chrome-cdp/SingletonSocket" \
+          "$VENDOR/home/.config/google-chrome-cdp/SingletonCookie" \
+          "$VENDOR/home/.config/google-chrome-cdp/DevToolsActivePort"
     start_chrome
   fi
   supervise Openbox 'pgrep -x openbox' start_openbox

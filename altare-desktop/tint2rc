@@ -1,0 +1,50 @@
+# Helo Desktop taskbar (tint2).
+# NOTE: no systray (S) and no battery (B) items: in the container there is
+# no tray host / upower / battery, and those items segfault tint2, which
+# caused a restart loop on Altare. Launcher (L) also segfaults in the
+# icon-cache path on Altare: panel_items = TC only (desktop icons launch
+# apps) and task_icon = 0, so tint2 never touches the icon cache.
+panel_monitor = 1
+panel_position = bottom center horizontal
+panel_size = 100% 40
+panel_margin = 0 0
+panel_padding = 6 4 6
+panel_background_id = 1
+panel_items = TC
+taskbar_mode = single_desktop
+taskbar_padding = 4 4 4
+taskbar_background_id = 0
+task_text = 1
+task_icon = 0
+task_centered = 0
+task_maximum_size = 180 35
+task_padding = 6 4
+task_background_id = 2
+task_active_background_id = 3
+task_font = Sans 10
+task_font_color = #ffffff 100
+task_active_font_color = #ffffff 100
+# Left-click restores/minimizes (incl. minimized windows), right-click
+# closes the window even when minimized.
+mouse_left = toggle_iconify
+mouse_middle = none
+mouse_right = close
+mouse_scroll_up = toggle
+mouse_scroll_down = iconify
+time1_format = %H:%M
+clock_padding = 6 4
+clock_background_id = 0
+clock_font = Sans 10
+clock_font_color = #ffffff 100
+background_id = 1
+rounded = 0
+border_width = 0
+background_color = #1a1a2e 100
+background_id = 2
+rounded = 4
+border_width = 0
+background_color = #2d4059 100
+background_id = 3
+rounded = 4
+border_width = 0
+background_color = #ea5455 100

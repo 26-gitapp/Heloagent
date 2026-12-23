@@ -27,15 +27,16 @@ mkdir -p "$XDG_RUNTIME_DIR/pulse"
 chmod 700 "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/pulse" 2>/dev/null || true
 export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
 
-# PulseAudio's own CORE (separate from any module we load) still tries
-# D-Bus by default on startup -- "-n" only skips the default *script*,
-# not this. There is NO "--enable-dbus" command-line flag (confirmed on a
-# real build: "pulseaudio: unrecognized option '--enable-dbus=no'", which
-# made pulseaudio refuse to start at all -- that flag was simply wrong,
-# not a D-Bus problem). enable-dbus is only a daemon.conf key, so it has
-# to go in an actual daemon.conf file. The dead-socket addresses are
-# belt-and-suspenders in case anything still probes D-Bus regardless --
-# fails fast instead of hanging on NoReply.
+# PulseAudio's own core still probes D-Bus on startup, but on a real
+# build (PulseAudio 16.1 / Ubuntu 24.04) there is no way to switch that
+# off at all: "--enable-dbus=no" isn't a real CLI flag ("unrecognized
+# option"), and "enable-dbus" isn't a real daemon.conf key either
+# ("Unknown lvalue") -- this PulseAudio build dropped that setting
+# entirely. Both attempts just made pulseaudio refuse to start, which is
+# strictly worse than the thing they were trying to prevent. So: don't
+# try to disable D-Bus probing at all. It only produces WARNING-level log
+# lines (not fatal) once a dead socket makes it fail fast instead of
+# hanging on NoReply, which is all the dead-socket addresses below do.
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
 
@@ -60,15 +61,6 @@ trap cleanup EXIT INT TERM
 # Minimal startup script: ONLY a null sink and the client socket. No
 # default.pa, so nothing dbus/bluetooth/rtp/x11-bell related is ever
 # loaded -- there is no D-Bus dependency left to fail.
-# Real fix for the D-Bus core probing: a per-user daemon.conf with
-# enable-dbus = no (there is no "-n"-equivalent flag for this; "-n" only
-# skips the startup *script*, not daemon.conf, and there is no CLI flag
-# for it either -- it must be a config file key).
-mkdir -p "$HOME/.config/pulse"
-cat > "$HOME/.config/pulse/daemon.conf" <<'EOF'
-enable-dbus = no
-EOF
-
 cat > "$XDG_RUNTIME_DIR/helo-pulse.pa" <<EOF
 load-module module-native-protocol-unix socket=$XDG_RUNTIME_DIR/pulse/native auth-anonymous=1
 load-module module-null-sink sink_name=helo sink_properties=device.description=Helo

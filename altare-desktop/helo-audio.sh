@@ -29,10 +29,13 @@ export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
 
 # PulseAudio's own CORE (separate from any module we load) still tries
 # D-Bus by default on startup -- "-n" only skips the default *script*,
-# not this. --enable-dbus=no is daemon.conf's enable-dbus key, overridable
-# on the command line exactly like --exit-idle-time below. The dead-socket
-# addresses are belt-and-suspenders in case anything still probes D-Bus
-# despite that flag -- fails fast instead of hanging on NoReply.
+# not this. There is NO "--enable-dbus" command-line flag (confirmed on a
+# real build: "pulseaudio: unrecognized option '--enable-dbus=no'", which
+# made pulseaudio refuse to start at all -- that flag was simply wrong,
+# not a D-Bus problem). enable-dbus is only a daemon.conf key, so it has
+# to go in an actual daemon.conf file. The dead-socket addresses are
+# belt-and-suspenders in case anything still probes D-Bus regardless --
+# fails fast instead of hanging on NoReply.
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/no-dbus"
 
@@ -57,6 +60,15 @@ trap cleanup EXIT INT TERM
 # Minimal startup script: ONLY a null sink and the client socket. No
 # default.pa, so nothing dbus/bluetooth/rtp/x11-bell related is ever
 # loaded -- there is no D-Bus dependency left to fail.
+# Real fix for the D-Bus core probing: a per-user daemon.conf with
+# enable-dbus = no (there is no "-n"-equivalent flag for this; "-n" only
+# skips the startup *script*, not daemon.conf, and there is no CLI flag
+# for it either -- it must be a config file key).
+mkdir -p "$HOME/.config/pulse"
+cat > "$HOME/.config/pulse/daemon.conf" <<'EOF'
+enable-dbus = no
+EOF
+
 cat > "$XDG_RUNTIME_DIR/helo-pulse.pa" <<EOF
 load-module module-native-protocol-unix socket=$XDG_RUNTIME_DIR/pulse/native auth-anonymous=1
 load-module module-null-sink sink_name=helo sink_properties=device.description=Helo
@@ -66,7 +78,7 @@ EOF
 
 : > /tmp/pulseaudio.log
 pulseaudio --daemonize=no -n -F "$XDG_RUNTIME_DIR/helo-pulse.pa" \
-  --exit-idle-time=-1 --disallow-exit=1 --use-pid-file=no --enable-dbus=no \
+  --exit-idle-time=-1 --disallow-exit=1 --use-pid-file=no \
   --log-target=file:/tmp/pulseaudio.log \
   >>/tmp/pulseaudio.log 2>&1 &
 PA_PID=$!

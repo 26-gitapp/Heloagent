@@ -77,8 +77,15 @@ PA_PID=$!
 PIDS+=($PA_PID)
 
 ok=0
+pactl_err=""
 for i in $(seq 1 30); do
-  if pactl info >/dev/null 2>&1; then ok=1; break; fi
+  # Capture pactl's own error text (not just success/fail) -- we need to
+  # see WHY the client fails, not just that it did, since the daemon
+  # process and its socket file can both be confirmed present while the
+  # client still never connects (timeout vs explicit refusal are very
+  # different problems). timeout 1 also stops a hung pactl call from
+  # silently eating most of the 15s budget in a single attempt.
+  if pactl_err=$(timeout 1 pactl info 2>&1 >/dev/null); then ok=1; break; fi
   if ! kill -0 "$PA_PID" 2>/dev/null; then
     wait "$PA_PID" 2>/dev/null
     echo "[audio] pulseaudio exited early (code $?), before answering pactl" >&2
@@ -88,6 +95,7 @@ for i in $(seq 1 30); do
 done
 if [ "$ok" != 1 ]; then
   echo "[audio] pulseaudio did not come up" >&2
+  echo "[audio] last 'pactl info' error: ${pactl_err:-<empty>}" >&2
   if kill -0 "$PA_PID" 2>/dev/null; then
     echo "[audio] pulseaudio process (pid $PA_PID) is still alive -- socket/pactl just never answered in time" >&2
   else

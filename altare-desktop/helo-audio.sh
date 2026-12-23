@@ -66,7 +66,7 @@ EOF
 
 : > /tmp/pulseaudio.log
 pulseaudio --daemonize=no -n -F "$XDG_RUNTIME_DIR/helo-pulse.pa" \
-  --exit-idle-time=-1 --disallow-exit=1 --use-pid-file=no \
+  --exit-idle-time=-1 --disallow-exit=1 --use-pid-file=no --enable-dbus=no \
   --log-target=file:/tmp/pulseaudio.log \
   >>/tmp/pulseaudio.log 2>&1 &
 PA_PID=$!
@@ -84,8 +84,18 @@ for i in $(seq 1 30); do
 done
 if [ "$ok" != 1 ]; then
   echo "[audio] pulseaudio did not come up" >&2
+  if kill -0 "$PA_PID" 2>/dev/null; then
+    echo "[audio] pulseaudio process (pid $PA_PID) is still alive -- socket/pactl just never answered in time" >&2
+  else
+    echo "[audio] pulseaudio process (pid $PA_PID) is NOT alive anymore" >&2
+  fi
+  if [ -S "$XDG_RUNTIME_DIR/pulse/native" ]; then
+    echo "[audio] socket file $XDG_RUNTIME_DIR/pulse/native DOES exist" >&2
+  else
+    echo "[audio] socket file $XDG_RUNTIME_DIR/pulse/native does NOT exist" >&2
+  fi
   echo "[audio] ---- pulseaudio.log (this attempt) ----" >&2
-  tail -n 60 /tmp/pulseaudio.log >&2 2>/dev/null
+  tail -n 150 /tmp/pulseaudio.log >&2 2>/dev/null
   exit 1
 fi
 for i in $(seq 1 20); do

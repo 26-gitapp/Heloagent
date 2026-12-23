@@ -283,6 +283,14 @@ PIDS+=($API_PID)
 # backoff (5s -> 60s cap) so a crashing piece cannot flood the logs.
 # Exit if websockify or the API dies.
 declare -A RESTART_AT=() RESTART_DELAY=() FAIL_COUNT=() GAVE_UP=()
+# helo-audio.sh itself retries pactl info for up to ~15s before it even
+# reports failure; the default 5s initial backoff was shorter than that,
+# so this loop's very first check could call start_audio() again while
+# the first attempt was still mid-probe -- two helo-audio.sh instances
+# racing (one hits the single-instance lock, which is working correctly;
+# the overlap itself was the actual bug). Seed a longer floor so Audio's
+# first retry waits long enough for one full attempt to finish.
+RESTART_AT[Audio]=$(( $(date +%s) + 20 ))
 supervise() { # name check-command start-function
   local name="$1" check="$2" starter="$3" now delay
   if eval "$check" >/dev/null 2>&1; then
@@ -304,7 +312,7 @@ supervise() { # name check-command start-function
   echo "[desktop] $name died, restarting (backoff ${delay}s)"
   case "$name" in
     tint2) tail -n 5 /tmp/tint2.log 2>/dev/null | sed 's/^/[tint2] /' ;;
-    Audio) tail -n 80 /tmp/helo-audio.log 2>/dev/null | sed 's/^/[audio] /' ;;
+    Audio) tail -n 200 /tmp/helo-audio.log 2>/dev/null | sed 's/^/[audio] /' ;;
   esac
   "$starter"
   RESTART_AT[$name]=$((now + delay))

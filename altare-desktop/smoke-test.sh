@@ -22,11 +22,20 @@ note(){ echo "SMOKE: $*"; }
 for cycle in 1 2; do
   setpriv --no-new-privs tint2 >/tmp/tint2-test.log 2>&1 & PANEL=$!
   setpriv --no-new-privs /usr/local/bin/helo-audio.sh >/tmp/audio-test.log 2>&1 & AUDIO=$!
-  sleep 15
+  # Poll instead of a fixed sleep: helo-audio.sh's own worst case is up to
+  # ~15s waiting for "pactl info" plus ~10s waiting for the "helo" sink to
+  # list (~25s total) -- a fixed 15s sleep was shorter than that and
+  # produced a false "sink missing" failure under slower build-time CPU
+  # allocation (seen on GitHub Actions buildx), not a real audio bug. Cap
+  # at 30s so a genuinely broken build still fails instead of hanging.
+  for i in $(seq 1 60); do
+    pactl info >/dev/null 2>&1 && pactl list short sinks 2>/dev/null | grep -qw helo && break
+    sleep 0.5
+  done
   kill -0 $PANEL 2>/dev/null || { echo "cycle$cycle tint2 DIED"; cat /tmp/tint2-test.log; fail=11; }
   kill -0 $AUDIO 2>/dev/null || { echo "cycle$cycle audio DIED"; cat /tmp/audio-test.log /tmp/pulseaudio*.log 2>/dev/null; fail=12; }
   pactl info >/dev/null 2>&1 || { echo "cycle$cycle pactl FAILED"; cat /tmp/audio-test.log; fail=13; }
-  pactl list short sinks 2>/dev/null | grep -qw helo || { echo "cycle$cycle sink missing"; pactl list short sinks; fail=14; }
+  pactl list short sinks 2>/dev/null | grep -qw helo || { echo "cycle$cycle sink missing"; pactl list short sinks; echo "---- audio-test.log ----"; cat /tmp/audio-test.log; fail=14; }
   note "cycle$cycle panel+audio alive, sink ok fail=$fail"
   kill $PANEL $AUDIO 2>/dev/null; sleep 2
   pkill -x pulseaudio 2>/dev/null; sleep 1

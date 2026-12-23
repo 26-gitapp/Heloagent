@@ -49,8 +49,9 @@ cat > "$HOME/.local/bin/google-chrome" <<'EOF'
 #!/bin/sh
 PROFILE="$HOME/.config/google-chrome"
 mkdir -p "$PROFILE"
-if ! pgrep -f "google-chrome.*--user-data-dir=$PROFILE" >/dev/null 2>&1; then
-  rm -f "$PROFILE/SingletonLock" "$PROFILE/SingletonSocket" "$PROFILE/SingletonCookie"
+if ! pgrep -f -- "--user-data-dir=$PROFILE" >/dev/null 2>&1; then
+  rm -f "$PROFILE/SingletonLock" "$PROFILE/SingletonSocket" "$PROFILE/SingletonCookie" \
+        "$PROFILE/DevToolsActivePort"
 fi
 exec /usr/bin/google-chrome --no-sandbox --disable-dev-shm-usage \
   --disable-gpu --no-first-run --remote-debugging-port=9222 \
@@ -260,12 +261,34 @@ sleep 1
 echo "[desktop] Google Chrome"
 start_chrome
 for i in $(seq 1 15); do
-  curl -fsS --max-time 1 http://127.0.0.1:9222/json/version >/dev/null 2>&1 && break
+  [ -s "$HOME/.config/google-chrome/DevToolsActivePort" ] && break
   sleep 1
 done
-if ! curl -fsS --max-time 1 http://127.0.0.1:9222/json/version >/dev/null 2>&1; then
-  echo "[desktop] WARNING: Chrome's CDP (127.0.0.1:9222) not reachable yet; chrome.log tail:" >&2
+if [ ! -s "$HOME/.config/google-chrome/DevToolsActivePort" ]; then
+  # One single, serialized recovery: this is NOT a retry loop (a
+  # periodic "restart on CDP failure" supervisor entry used to call
+  # start_chrome() repeatedly, which stacked up to 7 chrome processes
+  # all fighting over the same profile lock with "Profile error" windows,
+  # since CDP never came up for any of them -- killing every matching
+  # process and clearing every lock ourselves, once, then trying exactly
+  # once more, is the safe way to recover from that contention).
+  echo "[desktop] Chrome's DevToolsActivePort never appeared; clearing locks and retrying once" >&2
   tail -n 40 /tmp/chrome.log 2>/dev/null | sed 's/^/[chrome] /' >&2
+  pkill -f -- "--user-data-dir=$HOME/.config/google-chrome" 2>/dev/null || true
+  sleep 2
+  rm -f "$HOME/.config/google-chrome/SingletonLock" \
+        "$HOME/.config/google-chrome/SingletonSocket" \
+        "$HOME/.config/google-chrome/SingletonCookie" \
+        "$HOME/.config/google-chrome/DevToolsActivePort"
+  start_chrome
+  for i in $(seq 1 15); do
+    [ -s "$HOME/.config/google-chrome/DevToolsActivePort" ] && break
+    sleep 1
+  done
+  if [ ! -s "$HOME/.config/google-chrome/DevToolsActivePort" ]; then
+    echo "[desktop] WARNING: Chrome's CDP still not up after one clean retry; chrome.log tail:" >&2
+    tail -n 40 /tmp/chrome.log 2>/dev/null | sed 's/^/[chrome] /' >&2
+  fi
 fi
 
 echo "[desktop] noVNC upstream 127.0.0.1:6081, API+proxy on 0.0.0.0:$PORT"
@@ -305,7 +328,6 @@ supervise() { # name check-command start-function
   echo "[desktop] $name died, restarting (backoff ${delay}s)"
   case "$name" in
     tint2) tail -n 5 /tmp/tint2.log 2>/dev/null | sed 's/^/[tint2] /' ;;
-    Chrome) tail -n 40 /tmp/chrome.log 2>/dev/null | sed 's/^/[chrome] /' ;;
   esac
   "$starter"
   RESTART_AT[$name]=$((now + delay))
@@ -317,12 +339,20 @@ while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
   if ! pgrep -x Xvfb >/dev/null; then
     echo "[desktop] Xvfb died, restarting stack"
     start_xvfb; sleep 2; start_openbox; start_desktop_icons; start_taskbar; start_x11vnc
+    # Chrome's X connection died with Xvfb; its own process may already be
+    # gone or now orphaned on a dead display. Clear its locks (same as the
+    # wrapper does when nothing is running) and start one fresh instance.
+    pkill -f -- "--user-data-dir=$HOME/.config/google-chrome" 2>/dev/null || true
+    rm -f "$HOME/.config/google-chrome/SingletonLock" \
+          "$HOME/.config/google-chrome/SingletonSocket" \
+          "$HOME/.config/google-chrome/SingletonCookie" \
+          "$HOME/.config/google-chrome/DevToolsActivePort"
+    start_chrome
   fi
   supervise Openbox 'pgrep -x openbox' start_openbox
   supervise pcmanfm 'pgrep -x pcmanfm' start_desktop_icons
   supervise tint2 'pgrep -x tint2' start_taskbar
   supervise x11vnc 'pgrep -x x11vnc' start_x11vnc
-  supervise Chrome 'curl -fsS --max-time 2 http://127.0.0.1:9222/json/version' start_chrome
 done
 echo "[desktop] websockify/API exited" >&2
 exit 1

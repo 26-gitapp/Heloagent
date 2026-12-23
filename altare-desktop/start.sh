@@ -46,6 +46,11 @@ ln -sf "$VENDOR/root/usr/bin/xkbcomp" /tmp/bin/xkbcomp
 # so /v1/apps/launch works identically to the Docker image) ----------------
 cat > "$HOME/.local/bin/google-chrome" <<EOF
 #!/bin/sh
+PROFILE="$VENDOR/home/.config/google-chrome"
+if ! pgrep -f -- "--user-data-dir=\$PROFILE" >/dev/null 2>&1; then
+  rm -f "\$PROFILE/SingletonLock" "\$PROFILE/SingletonSocket" "\$PROFILE/SingletonCookie" \\
+        "\$PROFILE/DevToolsActivePort"
+fi
 exec "$VENDOR/bin/google-chrome" "\$@"
 EOF
 chmod +x "$HOME/.local/bin/google-chrome"
@@ -172,12 +177,32 @@ sleep 1
 echo "[start] Google Chrome"
 start_chrome
 for i in $(seq 1 15); do
-  curl -fsS --max-time 1 http://127.0.0.1:9222/json/version >/dev/null 2>&1 && break
+  [ -s "$VENDOR/home/.config/google-chrome/DevToolsActivePort" ] && break
   sleep 1
 done
-if ! curl -fsS --max-time 1 http://127.0.0.1:9222/json/version >/dev/null 2>&1; then
-  echo "[start] WARNING: Chrome's CDP (127.0.0.1:9222) not reachable yet; chrome.log tail:" >&2
+if [ ! -s "$VENDOR/home/.config/google-chrome/DevToolsActivePort" ]; then
+  # One single, serialized recovery, not a retry loop -- a periodic
+  # "restart on CDP failure" supervisor entry here previously stacked up
+  # several chrome processes fighting over the same profile lock, since
+  # CDP never came up for any of them. Kill every matching process and
+  # clear every lock ourselves, once, then try exactly once more.
+  echo "[start] Chrome's DevToolsActivePort never appeared; clearing locks and retrying once" >&2
   tail -n 40 /tmp/chrome.log 2>/dev/null | sed 's/^/[chrome] /' >&2
+  pkill -f -- "--user-data-dir=$VENDOR/home/.config/google-chrome" 2>/dev/null || true
+  sleep 2
+  rm -f "$VENDOR/home/.config/google-chrome/SingletonLock" \
+        "$VENDOR/home/.config/google-chrome/SingletonSocket" \
+        "$VENDOR/home/.config/google-chrome/SingletonCookie" \
+        "$VENDOR/home/.config/google-chrome/DevToolsActivePort"
+  start_chrome
+  for i in $(seq 1 15); do
+    [ -s "$VENDOR/home/.config/google-chrome/DevToolsActivePort" ] && break
+    sleep 1
+  done
+  if [ ! -s "$VENDOR/home/.config/google-chrome/DevToolsActivePort" ]; then
+    echo "[start] WARNING: Chrome's CDP still not up after one clean retry; chrome.log tail:" >&2
+    tail -n 40 /tmp/chrome.log 2>/dev/null | sed 's/^/[chrome] /' >&2
+  fi
 fi
 
 # noVNC stays on an internal port; the API (below) owns $PORT and proxies
@@ -216,7 +241,6 @@ supervise() { # name check-command start-function
   echo "[start] $name died, restarting (backoff ${delay}s)"
   case "$name" in
     tint2) tail -n 5 /tmp/tint2.log 2>/dev/null | sed 's/^/[tint2] /' ;;
-    Chrome) tail -n 40 /tmp/chrome.log 2>/dev/null | sed 's/^/[chrome] /' ;;
   esac
   "$starter"
   RESTART_AT[$name]=$((now + delay))
@@ -228,12 +252,17 @@ while kill -0 "$WS_PID" 2>/dev/null && kill -0 "$API_PID" 2>/dev/null; do
   if ! pgrep -f "Xvfb-patched :99" >/dev/null; then
     echo "[start] Xvfb died, restarting stack"
     start_xvfb; sleep 2; start_openbox; start_desktop_icons; start_taskbar; start_x11vnc
+    pkill -f -- "--user-data-dir=$VENDOR/home/.config/google-chrome" 2>/dev/null || true
+    rm -f "$VENDOR/home/.config/google-chrome/SingletonLock" \
+          "$VENDOR/home/.config/google-chrome/SingletonSocket" \
+          "$VENDOR/home/.config/google-chrome/SingletonCookie" \
+          "$VENDOR/home/.config/google-chrome/DevToolsActivePort"
+    start_chrome
   fi
   supervise Openbox 'pgrep -x openbox' start_openbox
   supervise pcmanfm 'pgrep -x pcmanfm' start_desktop_icons
   supervise tint2 'pgrep -x tint2' start_taskbar
   supervise x11vnc 'pgrep -x x11vnc' start_x11vnc
-  supervise Chrome 'curl -fsS --max-time 2 http://127.0.0.1:9222/json/version' start_chrome
 done
 echo "[start] websockify/API exited" >&2
 exit 1

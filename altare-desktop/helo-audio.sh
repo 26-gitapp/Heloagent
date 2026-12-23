@@ -66,7 +66,7 @@ EOF
 
 : > /tmp/pulseaudio.log
 pulseaudio --daemonize=no -n -F "$XDG_RUNTIME_DIR/helo-pulse.pa" \
-  --exit-idle-time=-1 --disallow-exit=1 --use-pid-file=no --enable-dbus=no \
+  --exit-idle-time=-1 --disallow-exit=1 --use-pid-file=no \
   --log-target=file:/tmp/pulseaudio.log \
   >>/tmp/pulseaudio.log 2>&1 &
 PA_PID=$!
